@@ -50,4 +50,11 @@ private:
 	 */
 	void SpawnActorFromCSVLine(const FString& CSVLine);
 
+	/** How often to check the CSV (in seconds) */
+	UPROPERTY(EditAnywhere, Category = "Spawning | Settings")
+	float CheckInterval = 1.0f;
+
+	/** Tracks time passed since last check */
+	float TimeSinceLastCheck = 0.0f;
+
 };

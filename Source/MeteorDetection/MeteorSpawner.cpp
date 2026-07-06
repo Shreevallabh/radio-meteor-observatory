@@ -34,11 +34,15 @@ void AMeteorSpawner::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
-	// 3. This is the "live" part.
-	// Every frame, we check the file for new lines.
-	// (For a final product, we'd add a timer to only check every 1-2 seconds,
-	// but this shows the concept perfectly.)
-	ReadAndSpawnNewMeteors();
+	// Accumulate time
+	TimeSinceLastCheck += DeltaTime;
+
+	// Only check the hard drive to read the csv file if our interval has passed
+	if (TimeSinceLastCheck >= CheckInterval)
+	{
+		ReadAndSpawnNewMeteors();
+		TimeSinceLastCheck = 0.0f; // Reset the timer
+	}
 }
 
 /**
