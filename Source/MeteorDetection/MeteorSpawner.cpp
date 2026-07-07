@@ -80,24 +80,21 @@ void AMeteorSpawner::SpawnActorFromCSVLine(const FString& CSVLine)
 	CSVLine.ParseIntoArray(ParsedLine, TEXT(","));
 
 	// ---------------------------------------------------------
-	// METADATA FIX 2: Flexible Columns
-	// We changed != 8 to < 8. This means it requires AT LEAST 8 columns for the 
-	// physical spawning data, but will safely ignore any extra metadata columns on the right!
+	// DATA FIX: Now we only expect 5 columns of pure data
+	// [0]RowName, [1]Timestamp, [2]Duration, [3]PeakPower, [4]Delta
 	// ---------------------------------------------------------
-	if (ParsedLine.Num() < 8) return;
+	if (ParsedLine.Num() < 5) return;
 
-	FString ObjectType = ParsedLine[1];
-
-	// 8. Get the data from the parsed array
+	// Grab the Delta value (Column index 4) to calculate our own scale
 	// We use FCString::Atof (ASCII to float) to convert text to numbers
-	// SCALE: Read from CSV (calculated heavily in Python)
-	float ScaleX = FCString::Atof(*ParsedLine[5]);
-	float ScaleY = FCString::Atof(*ParsedLine[6]);
-	float ScaleZ = FCString::Atof(*ParsedLine[7]);
+	float DeltaDB = FCString::Atof(*ParsedLine[4]);
 
-	TSubclassOf<AActor> BlueprintToSpawn = nullptr;
-	if (ObjectType == "Sphere") BlueprintToSpawn = SphereBlueprint;
-	else if (ObjectType == "Cube") BlueprintToSpawn = CubeBlueprint;
+	// SCALE: Calculate visually directly in C++ (1.0 + (Delta * 3.0), clamped between 0.5 and 10.0)
+	float RawScale = 1.0f + (DeltaDB * 3.0f);
+	float FinalScale = FMath::Clamp(RawScale, 0.5f, 10.0f);
+
+	// Default all meteors to the Sphere Blueprint for now
+	TSubclassOf<AActor> BlueprintToSpawn = SphereBlueprint;
 
 	if (BlueprintToSpawn)
 	{
@@ -113,7 +110,7 @@ void AMeteorSpawner::SpawnActorFromCSVLine(const FString& CSVLine)
 		FRotator SpawnRotation(RandPitch, RandYaw, 0.0f);
 
 		// 3. APPLY SCALE
-		FVector SpawnScale(ScaleX, ScaleY, ScaleZ);
+		FVector SpawnScale(FinalScale, FinalScale, FinalScale);
 		FTransform SpawnTransform(SpawnRotation, SpawnLocation, SpawnScale);
 
 		// 4. SPAWN ACTOR
@@ -122,7 +119,7 @@ void AMeteorSpawner::SpawnActorFromCSVLine(const FString& CSVLine)
 		if (SpawnedActor)
 		{
 			// 5. GARBAGE COLLECTION: Ensure actor deletes itself after flying so it doesn't crash the game!
-			SpawnedActor->SetLifeSpan(6.0f);
+			SpawnedActor->SetLifeSpan(8.0f);
 		}
 	}
 }
