@@ -159,7 +159,7 @@ void AMeteorSpawner::SpawnActorFromCSVLine(const FString& CSVLine)
 		{
 			// 4. SELF-DESTRUCT: Tell the engine to destroy this actor after 6 seconds
 			// This prevents lag and keeps your VR scene running smoothly!
-			SpawnedActor->SetLifeSpan(6.0f);
+			SpawnedActor->SetLifeSpan(10.0f);
 		}
 	}
 }
