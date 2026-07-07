@@ -38,7 +38,7 @@ private:
 	/** Keeps track of how many lines we've already processed */
 	int32 ProcessedLineCount;
 
-	/** How often to check the CSV (in seconds) for VR Performance */
+	/** PERFORMANCE: How often to check the CSV (in seconds) */
 	UPROPERTY(EditAnywhere, Category = "Spawning | Settings")
 	float CheckInterval = 1.0f;
 
@@ -50,5 +50,4 @@ private:
 
 	/** Takes a single line from the CSV and spawns the actor. */
 	void SpawnActorFromCSVLine(const FString& CSVLine);
-
 };
