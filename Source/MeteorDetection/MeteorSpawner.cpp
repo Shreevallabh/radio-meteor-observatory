@@ -76,18 +76,18 @@ void AMeteorSpawner::SpawnActorFromCSVLine(const FString& CSVLine)
 	// ---------------------------------------------------------
 	if (CSVLine.IsEmpty() || CSVLine.StartsWith("#")) return;
 
-	TArray<FString> ParsedLine;
-	CSVLine.ParseIntoArray(ParsedLine, TEXT(","));
+TArray<FString> ParsedLine;
+    CSVLine.ParseIntoArray(ParsedLine, TEXT(","));
 
-	// ---------------------------------------------------------
-	// DATA FIX: Now we only expect 5 columns of pure data
-	// [0]RowName, [1]Timestamp, [2]Duration, [3]PeakPower, [4]Delta
-	// ---------------------------------------------------------
-	if (ParsedLine.Num() < 5) return;
+    // ---------------------------------------------------------
+    // DATA FIX: Now we expect at least 6 columns of pure data
+    // [0]RowName, [1]Timestamp, [2]Duration, [3]PeakPower, [4]Delta, [5]NoiseFloor
+    // ---------------------------------------------------------
+    if (ParsedLine.Num() < 6) return;
 
-	// Grab the Delta value (Column index 4) to calculate our own scale
-	// We use FCString::Atof (ASCII to float) to convert text to numbers
-	float DeltaDB = FCString::Atof(*ParsedLine[4]);
+    // Grab the Delta value (Column index 4) to calculate our own scale
+    // We use FCString::Atof (ASCII to float) to convert text to numbers
+    float DeltaDB = FCString::Atof(*ParsedLine[4]);
 
 	// SCALE: Calculate visually directly in C++ (1.0 + (Delta * 3.0), clamped between 0.5 and 10.0)
 	float RawScale = 1.0f + (DeltaDB * 3.0f);
