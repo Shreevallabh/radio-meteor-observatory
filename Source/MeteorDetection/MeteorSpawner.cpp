@@ -1,125 +1,256 @@
 #include "MeteorSpawner.h"
-#include "HAL/PlatformFileManager.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "HeadMountedDisplayFunctionLibrary.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "Math/UnrealMathUtility.h"
+#include "UObject/ConstructorHelpers.h"
 
-// Sets default values
+DEFINE_LOG_CATEGORY_STATIC(LogMeteor, Log, All);
+
 AMeteorSpawner::AMeteorSpawner()
 {
-	PrimaryActorTick.bCanEverTick = true;
-	ProcessedLineCount = 0;
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.TickGroup = TG_PostUpdateWork;
+    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Origin")));
+
+    Panel = CreateDefaultSubobject<UWidgetComponent>(TEXT("Observation readout"));
+    Panel->SetupAttachment(RootComponent);
+    Panel->SetDrawSize(FVector2D(1120, 196));
+    Panel->SetBlendMode(EWidgetBlendMode::Transparent);
+    Panel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Panel->SetCastShadow(false);
+    Panel->SetWorldScale3D(FVector(0.182));
+
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Plane(TEXT("/Engine/BasicShapes/Plane.Plane"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Trail(TEXT("/Game/Observatory/M_RadioTrail.M_RadioTrail"));
+    TrailMesh = Plane.Object;
+    TrailMaterial = Trail.Object;
 }
 
-// Called when the game starts or when spawned
 void AMeteorSpawner::BeginPlay()
 {
-	Super::BeginPlay();
-
-	// 1. Find the path to our CSV file
-	// FPaths::ProjectContentDir() gets the "Content" folder of our project
-	// We then add our subfolder and filename
-	CSVFilePath = FPaths::ProjectContentDir() + TEXT("Data/meteor_data.csv");
-
-	// 2. Do an initial read-through when the game starts
-	ReadAndSpawnNewMeteors();
+    Super::BeginPlay();
+    FString Directory = FPaths::ProjectContentDir() / TEXT("Data");
+    FParse::Value(FCommandLine::Get(), TEXT("MeteorDataDir="), Directory);
+    Candidates.Open(Directory / TEXT("meteor_data.csv"), false);
+    Markers.Open(Directory / TEXT("meteor_test.csv"), true);
+    bAutoReplay = FParse::Param(FCommandLine::Get(), TEXT("MeteorReplay"));
+    UpdatePanel();
+    UE_LOG(LogMeteor, Display, TEXT("Watching %s for candidate and test events"), *Directory);
 }
 
-// Called every frame
-void AMeteorSpawner::Tick(float DeltaTime)
+void AMeteorSpawner::Tick(float DeltaSeconds)
 {
-	Super::Tick(DeltaTime);
+    Super::Tick(DeltaSeconds);
+    APlayerController* Player = GetWorld()->GetFirstPlayerController();
+    if (!Player || !Player->PlayerCameraManager)
+    {
+        return;
+    }
+    if (Player->WasInputKeyJustPressed(EKeys::H))
+    {
+        Panel->ToggleVisibility();
+        bPanelPlaced = false;
+    }
+    if (bAutoReplay || Player->WasInputKeyJustPressed(EKeys::R))
+    {
+        bAutoReplay = false;
+        ToggleReplay();
+    }
+    PositionPanel();
+    AnimateTrails(DeltaSeconds);
 
-	// Accumulate time for our performance timer
-	TimeSinceLastCheck += DeltaTime;
-
-	// Only read the hard drive if our interval has passed
-	if (TimeSinceLastCheck >= CheckInterval)
-	{
-		ReadAndSpawnNewMeteors();
-		TimeSinceLastCheck = 0.0f; // Reset the timer
-	}
+    TimeToPoll -= DeltaSeconds;
+    if (TimeToPoll <= 0)
+    {
+        PollFeeds();
+        TimeToPoll = FMath::Max(0.1f, CheckInterval);
+    }
+    if (ReplayIndex != INDEX_NONE)
+    {
+        TimeToNext -= DeltaSeconds;
+        if (TimeToNext <= 0)
+        {
+            if (ReplayIndex == Archive.Num())
+            {
+                ToggleReplay();
+            }
+            else
+            {
+                const FMeteorEvent& Event = Archive[ReplayIndex++];
+                DisplayEvent(Event, false);
+                TimeToNext = 3.5f; // Deliberately compressed exhibit cadence.
+            }
+        }
+    }
 }
 
-void AMeteorSpawner::ReadAndSpawnNewMeteors()
+void AMeteorSpawner::PositionPanel()
 {
-	if (!SphereBlueprint || !CubeBlueprint)
-	{
-		UE_LOG(LogTemp, Error, TEXT("MeteorSpawner is missing a Blueprint! Check Details panel."));
-		return;
-	}
-
-	TArray<FString> FileLines;
-
-	// 4. Load the raw text file into a TArray of FStrings (one string for each line)
-	if (!FFileHelper::LoadFileToStringArray(FileLines, *CSVFilePath)) return;
-
-	// 5. Check if new lines have been added
-	int32 TotalLines = FileLines.Num();
-	if (TotalLines > ProcessedLineCount)
-	{
-		// Loop from the last line we processed up to the new end of the file
-		// We skip line 0 (the header) by starting at 1
-		for (int32 i = FMath::Max(1, ProcessedLineCount); i < TotalLines; ++i)
-		{
-			SpawnActorFromCSVLine(FileLines[i]);
-		}
-		ProcessedLineCount = TotalLines;
-	}
+    const bool bHeadset = UHeadMountedDisplayFunctionLibrary::IsHeadMountedDisplayEnabled();
+    if (bHeadset && bPanelPlaced)
+    {
+        return; // Keep the readout stable in the room while the visitor looks up.
+    }
+    const APlayerCameraManager* Camera = GetWorld()->GetFirstPlayerController()->PlayerCameraManager;
+    FRotator Bearing = Camera->GetCameraRotation();
+    Bearing.Roll = 0;
+    Bearing.Pitch = bHeadset ? -12.0f : Bearing.Pitch - 14.0f;
+    const FVector Position = Camera->GetCameraLocation() + Bearing.Vector() * 200;
+    const FVector Normal = bHeadset ? -Bearing.Vector() : -Camera->GetCameraRotation().Vector();
+    Panel->SetWorldLocationAndRotation(Position, Normal.Rotation());
+    bPanelPlaced = true;
 }
 
-void AMeteorSpawner::SpawnActorFromCSVLine(const FString& CSVLine)
+void AMeteorSpawner::PollFeeds()
 {
-	// ---------------------------------------------------------
-	// METADATA FIX 1: Ignore Session Headers
-	// If the line starts with our '#' comment symbol, or is empty, skip it immediately.
-	// ---------------------------------------------------------
-	if (CSVLine.IsEmpty() || CSVLine.StartsWith("#")) return;
+    TArray<FMeteorEvent> Events;
+    Candidates.Poll(Events);
+    LiveCount += Events.Num();
+    if (ReplayIndex == INDEX_NONE)
+    {
+        for (const FMeteorEvent& Event : Events)
+        {
+            DisplayEvent(Event, false);
+        }
+    }
 
-TArray<FString> ParsedLine;
-    CSVLine.ParseIntoArray(ParsedLine, TEXT(","));
+    // Keep both cursors current during replay. The detector always keeps logging.
+    Events.Reset();
+    Markers.Poll(Events);
+    if (ReplayIndex == INDEX_NONE)
+    {
+        for (const FMeteorEvent& Event : Events)
+        {
+            DisplayEvent(Event, true);
+        }
+    }
+}
 
-    // ---------------------------------------------------------
-    // DATA FIX: Now we expect at least 6 columns of pure data
-    // [0]RowName, [1]Timestamp, [2]Duration, [3]PeakPower, [4]Delta, [5]NoiseFloor
-    // ---------------------------------------------------------
-    if (ParsedLine.Num() < 6) return;
+void AMeteorSpawner::ToggleReplay()
+{
+    if (ReplayIndex != INDEX_NONE)
+    {
+        ReplayIndex = INDEX_NONE;
+        UpdatePanel();
+    }
+    else
+    {
+        if (Archive.IsEmpty())
+        {
+            const FString Path = FPaths::ProjectContentDir() / TEXT("Data/geminids_2026_replay.csv");
+            TArray<FString> Lines;
+            FFileHelper::LoadFileToStringArray(Lines, *Path);
+            for (const FString& Line : Lines)
+            {
+                FMeteorEvent Event;
+                if (FMeteorEvent::Parse(Line, false, Event))
+                {
+                    Archive.Add(MoveTemp(Event));
+                }
+            }
+            if (Archive.IsEmpty())
+            {
+                UE_LOG(LogMeteor, Warning, TEXT("Replay has no usable rows in %s"), *Path);
+                return;
+            }
+        }
+        ReplayIndex = 0;
+        TimeToNext = 0;
+        UE_LOG(LogMeteor, Display, TEXT("Starting replay of %d candidate events"), Archive.Num());
+    }
 
-    // Grab the Delta value (Column index 4) to calculate our own scale
-    // We use FCString::Atof (ASCII to float) to convert text to numbers
-    float DeltaDB = FCString::Atof(*ParsedLine[4]);
+    // Do not carry a test or historical trail into a different display mode.
+    for (FVisibleTrail& Trail : Trails)
+    {
+        Trail.Plane->DestroyComponent();
+    }
+    Trails.Empty();
+}
 
-	// SCALE: Calculate visually directly in C++ (1.0 + (Delta * 3.0), clamped between 0.5 and 10.0)
-	float RawScale = 1.0f + (DeltaDB * 3.0f);
-	float FinalScale = FMath::Clamp(RawScale, 0.5f, 10.0f);
+void AMeteorSpawner::DisplayEvent(const FMeteorEvent& Event, bool bTest)
+{
+    UpdatePanel(&Event, bTest);
+    const TCHAR* Mode = bTest ? TEXT("Test") : ReplayIndex != INDEX_NONE ? TEXT("Replay") : TEXT("Candidate");
+    UE_LOG(LogMeteor, Log, TEXT("%s %s: %d blocks, margin %.2f dB"), Mode, *Event.Id, Event.Blocks, Event.MarginDb);
 
-	// Default all meteors to the Sphere Blueprint for now
-	TSubclassOf<AActor> BlueprintToSpawn = SphereBlueprint;
+    const APlayerCameraManager* Camera = GetWorld()->GetFirstPlayerController()->PlayerCameraManager;
+    // A single station cannot recover direction. Use a repeatable illustrative path.
+    FRandomStream Random(GetTypeHash(Event.Timestamp + Event.Id));
+    FRotator Aim = Camera->GetCameraRotation();
+    Aim.Pitch = FMath::Clamp(Aim.Pitch + Random.FRandRange(9, 16), 9.0, 75.0);
+    Aim.Yaw += Random.FRandRange(-14, 14);
+    Aim.Roll = 0;
+    const FVector Center = Camera->GetCameraLocation() + Aim.Vector() * 10000;
+    const FVector Right = FRotationMatrix(Aim).GetUnitAxis(EAxis::Y);
+    const FVector Down = -FRotationMatrix(Aim).GetUnitAxis(EAxis::Z);
+    const FVector Path = Right * (Random.RandBool() ? 1 : -1) + Down * Random.FRandRange(0.3f, 0.7f);
+    const float Strength = FMath::Clamp(0.75f + 0.45f * FMath::Sqrt(Event.MarginDb), 0.75f, 2.0f);
+    const float EchoSeconds = Event.ReportedSeconds();
 
-	if (BlueprintToSpawn)
-	{
-		// 1. RANDOMIZE LOCATION: Spread across a massive 20,000 unit sky, high in the air
-		float RandX = FMath::RandRange(-10000.0f, 10000.0f);
-		float RandY = FMath::RandRange(-10000.0f, 10000.0f);
-		float RandZ = FMath::RandRange(6000.0f, 12000.0f); // High altitude (60 to 120 meters up)
-		FVector SpawnLocation(RandX, RandY, RandZ);
+    if (SphereBlueprint)
+    {
+        // Existing template maps still use their original moving Niagara actor.
+        const FTransform Spawn(Path.Rotation(), Center, FVector(Strength));
+        if (AActor* Meteor = GetWorld()->SpawnActor<AActor>(SphereBlueprint, Spawn))
+        {
+            Meteor->SetLifeSpan(8);
+        }
+        return;
+    }
+    if (!TrailMesh || !TrailMaterial)
+    {
+        return;
+    }
+    constexpr int32 MaxTrails = 24;
+    if (Trails.Num() >= MaxTrails)
+    {
+        Trails[0].Plane->DestroyComponent();
+        Trails.RemoveAt(0);
+    }
+    // Separate fast optical entry from the lingering ionized trail that sustains the radio echo.
+    const float FlashSeconds = FMath::Clamp(0.28f + 0.06f * EchoSeconds, 0.28f, 0.50f);
+    const float WakeSeconds = FMath::Clamp(0.60f + 0.75f * EchoSeconds, 0.70f, 3.00f);
 
-		// 2. RANDOMIZE TRAJECTORY: Aim any direction horizontally, slight downward pitch
-		float RandPitch = FMath::RandRange(-30.0f, 10.0f);
-		float RandYaw = FMath::RandRange(0.0f, 360.0f);
-		FRotator SpawnRotation(RandPitch, RandYaw, 0.0f);
+    FVisibleTrail& Trail = Trails.AddDefaulted_GetRef();
+    Trail.Lifetime = FlashSeconds + WakeSeconds;
+    Trail.Material = UMaterialInstanceDynamic::Create(TrailMaterial, this);
+    Trail.Material->SetScalarParameterValue(TEXT("Strength"), Strength);
+    Trail.Material->SetScalarParameterValue(TEXT("Age"), 0.0f);
+    Trail.Material->SetScalarParameterValue(TEXT("FlashFrac"), FlashSeconds / Trail.Lifetime);
+    Trail.Plane = NewObject<UStaticMeshComponent>(this);
+    Trail.Plane->SetStaticMesh(TrailMesh);
+    Trail.Plane->SetMaterial(0, Trail.Material);
+    Trail.Plane->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Trail.Plane->SetCastShadow(false);
+    const float Length = 52.0f + 10.0f * FMath::Min(EchoSeconds, 3.5f);
+    const float Width = Length * 0.10f;
+    const FQuat Orientation = FRotationMatrix::MakeFromXZ(Path, -Aim.Vector()).ToQuat();
+    Trail.Plane->SetWorldTransform(FTransform(Orientation, Center, FVector(Length, Width, 1.0f)));
+    Trail.Plane->RegisterComponent();
+}
 
-		// 3. APPLY SCALE
-		FVector SpawnScale(FinalScale, FinalScale, FinalScale);
-		FTransform SpawnTransform(SpawnRotation, SpawnLocation, SpawnScale);
-
-		// 4. SPAWN ACTOR
-		AActor* SpawnedActor = GetWorld()->SpawnActor<AActor>(BlueprintToSpawn, SpawnTransform);
-
-		if (SpawnedActor)
-		{
-			// 5. GARBAGE COLLECTION: Ensure actor deletes itself after flying so it doesn't crash the game!
-			SpawnedActor->SetLifeSpan(8.0f);
-		}
-	}
+void AMeteorSpawner::AnimateTrails(float DeltaSeconds)
+{
+    for (int32 Index = Trails.Num() - 1; Index >= 0; --Index)
+    {
+        FVisibleTrail& Trail = Trails[Index];
+        Trail.Age += DeltaSeconds;
+        if (Trail.Age >= Trail.Lifetime)
+        {
+            Trail.Plane->DestroyComponent();
+            Trails.RemoveAtSwap(Index);
+        }
+        else
+        {
+            Trail.Material->SetScalarParameterValue(TEXT("Age"), Trail.Age / Trail.Lifetime);
+        }
+    }
 }

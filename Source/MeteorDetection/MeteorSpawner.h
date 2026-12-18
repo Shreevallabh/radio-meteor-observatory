@@ -1,53 +1,77 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
 #pragma once
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "MeteorFeed.h"
 #include "MeteorSpawner.generated.h"
+
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
+class UWidgetComponent;
+
+USTRUCT()
+struct FVisibleTrail
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    TObjectPtr<UStaticMeshComponent> Plane;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInstanceDynamic> Material;
+
+    float Age = 0.0f;
+    float Lifetime = 0.0f;
+};
 
 UCLASS()
 class METEORDETECTION_API AMeteorSpawner : public AActor
 {
-	GENERATED_BODY()
+    GENERATED_BODY()
 
 public:
-	// Sets default values for this actor's properties
-	AMeteorSpawner();
+    AMeteorSpawner();
+    virtual void BeginPlay() override;
+    virtual void Tick(float DeltaSeconds) override;
 
-	// This will hold our BP_MeteorSphere
-	UPROPERTY(EditAnywhere, Category = "Spawning | Blueprints")
-	TSubclassOf<AActor> SphereBlueprint;
+    // Retain the serialized references in the two original prototype maps.
+    UPROPERTY(EditAnywhere, Category = "Legacy")
+    TSubclassOf<AActor> SphereBlueprint;
 
-	// This will hold our BP_MeteorCube
-	UPROPERTY(EditAnywhere, Category = "Spawning | Blueprints")
-	TSubclassOf<AActor> CubeBlueprint;
-
-protected:
-	// Called when the game starts or when spawned
-	virtual void BeginPlay() override;
-
-public:
-	// Called every frame
-	virtual void Tick(float DeltaTime) override;
+    UPROPERTY(EditAnywhere, Category = "Legacy")
+    TSubclassOf<AActor> CubeBlueprint;
 
 private:
-	/** Full path to the CSV file we want to read */
-	FString CSVFilePath;
+    friend class FObservatoryReplayTest;
+    void PollFeeds();
+    void ToggleReplay();
+    void DisplayEvent(const FMeteorEvent& Event, bool bTest);
+    void AnimateTrails(float DeltaSeconds);
+    void UpdatePanel(const FMeteorEvent* Event = nullptr, bool bTest = false);
+    void PositionPanel();
 
-	/** Keeps track of how many lines we've already processed */
-	int32 ProcessedLineCount;
+    UPROPERTY()
+    TObjectPtr<UWidgetComponent> Panel;
 
-	/** PERFORMANCE: How often to check the CSV (in seconds) */
-	UPROPERTY(EditAnywhere, Category = "Spawning | Settings")
-	float CheckInterval = 1.0f;
+    UPROPERTY()
+    TObjectPtr<UStaticMesh> TrailMesh;
 
-	/** Tracks time passed since last check */
-	float TimeSinceLastCheck = 0.0f;
+    UPROPERTY()
+    TObjectPtr<UMaterialInterface> TrailMaterial;
 
-	/** Checks the CSV file for any new lines and spawns actors for them. */
-	void ReadAndSpawnNewMeteors();
+    UPROPERTY()
+    TArray<FVisibleTrail> Trails;
 
-	/** Takes a single line from the CSV and spawns the actor. */
-	void SpawnActorFromCSVLine(const FString& CSVLine);
+    UPROPERTY(EditAnywhere, Category = "Observation", meta = (ClampMin = "0.1"))
+    float CheckInterval = 0.25f;
+
+    FMeteorFeed Candidates;
+    FMeteorFeed Markers;
+    TArray<FMeteorEvent> Archive;
+    int32 ReplayIndex = INDEX_NONE;
+    int32 LiveCount = 0;
+    float TimeToNext = 0;
+    float TimeToPoll = 0;
+    bool bPanelPlaced = false;
+    bool bAutoReplay = false;
 };
