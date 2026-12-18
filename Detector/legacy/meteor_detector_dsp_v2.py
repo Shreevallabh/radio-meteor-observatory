@@ -5,8 +5,8 @@ import datetime
 import os
 
 # --- Configuration ---
-# This is the full, absolute path to the CSV file our Unreal Engine project is *reading*.
-CSV_FILE_PATH = r'C:\path\to\MeteorDetection\Content\Data\meteor_data.csv'
+# Keep this historical output separate from live observations.
+CSV_FILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'meteor_data_v2.csv')
 
 # --- DSP Configuration ---
 # This is the "flow rate" of our data stream from the SDR.

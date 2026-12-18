@@ -5,7 +5,7 @@ import datetime
 import os
 
 # --- Configuration ---
-CSV_FILE_PATH = r'C:\path\to\MeteorDetection\Content\Data\meteor_data.csv'
+CSV_FILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'meteor_data_v6.csv')
 
 # --- SDR Documentation (For CSV Metadata) ---
 # Since Python doesn't know what you typed into the command line, 

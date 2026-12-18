@@ -72,3 +72,13 @@ Plugins/**/Intermediate/*
 
 # Cache files for the editor to use
 DerivedDataCache/*
+
+# Python environments and transient synthetic observations
+__pycache__/
+*.py[cod]
+.venv/
+Content/Data/meteor_test.csv
+Detector/legacy/meteor_data_v*.csv
+Content/Data/meteor_diagnostics.csv
+Content/Data/meteor_blocks.csv
+Content/Data/IQ/*.cu8

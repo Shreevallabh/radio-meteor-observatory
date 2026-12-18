@@ -5,7 +5,7 @@ import datetime
 import os
 
 # --- Configuration ---
-CSV_FILE_PATH = r'C:\path\to\MeteorDetection\Content\Data\meteor_data.csv'
+CSV_FILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'meteor_data_v5.csv')
 
 # --- DSP Configuration ---
 SAMPLE_RATE = 240000  # 240k S/s

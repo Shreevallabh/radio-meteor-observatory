@@ -5,126 +5,128 @@ import datetime
 import os
 
 # --- Configuration ---
-# This is the full, absolute path to the CSV file our Unreal Engine project is *reading*.
-CSV_FILE_PATH = r'C:\path\to\MeteorDetection\Content\Data\meteor_data.csv'
+CSV_FILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'meteor_data_v4.csv')
 
 # --- DSP Configuration ---
-# This is the "flow rate" of our data stream from the SDR.
 SAMPLE_RATE = 240000  # 240k S/s
-
-# This is our "bucket size" for processing (~15 blocks per second).
 BLOCK_SIZE_IQ = 16384  # 16k I/Q samples per block
 
 # --- Detector Configuration ---
-# This is our "tripwire." 
+# Increased to 1.5 based on your diagnostic tests to ignore microscopic static pops.
 THRESHOLD_DB = 1.5       
 
-# The "warm-up" period to get a stable noise floor.
 CALIBRATION_BLOCKS = 100  
-
-# Controls how fast the noise floor adapts to changes.
 NOISE_FLOOR_ALPHA = 0.005
-
-# Use peak detection instead of averaging to catch brief meteor pings.
 PEAK_PERCENTILE = 95
 PEAK_DETECTION = True
 
-# ---------------------------------------------------------
-# NEW: EVENT-BASED DETECTION (Pulse Width Filtering)
-# ---------------------------------------------------------
-# Instead of a cooldown, we now measure how *long* the signal stays loud.
-# At 15 blocks per second, 45 blocks = ~3.0 seconds. 
-# Anything longer than this is almost certainly an airplane or interference.
-MAX_EVENT_BLOCKS = 45 
+# --- State Machine Configuration (Event-Based Detection) ---
+# Instead of a simple cooldown, we now measure how *long* a signal stays loud.
+MAX_EVENT_BLOCKS = 45 # ~3 seconds. Anything longer is an airplane or interference.
 
-# NEW: HYSTERESIS (Drop-out Tolerance)
-# How many "quiet" blocks to wait before officially declaring an event over?
-# This prevents a wavering signal from being chopped into dozens of tiny meteors.
+# HYSTERESIS (Drop-out Tolerance)
+# Fixes the "Machine Gun" effect. If the signal dips below the threshold,
+# we wait this many blocks before officially declaring the event over.
 EVENT_TOLERANCE_BLOCKS = 10 
 
 # Shows live power levels in the console as the detector runs.
 DEBUG_PRINT = True
 
 # DIAGNOSTIC MODE: Set to True to see if your signal has variation.
+# If your signal doesn't vary much, you might be saturated or not receiving the station.
 DIAGNOSTIC_MODE = True
 
 # SENSITIVITY BOOST MODE: Uses minimum noise floor instead of average
+# This makes the detector MUCH more sensitive by tracking the quietest moments
+# and triggering on any spike above that. Good for weak signals.
 SENSITIVITY_BOOST = False
 
 # --- Setup ---
 print("=" * 60)
-print("    METEOR DSP DETECTOR V3 - EVENT BASED (STATE MACHINE)")
+print("    METEOR DSP DETECTOR V4 - METADATA EDITION")
 print("=" * 60)
 print(f"CSV Output: {CSV_FILE_PATH}")
-print(f"Detection Threshold: {THRESHOLD_DB}dB above noise floor")
-print(f"Max Meteor Duration: {MAX_EVENT_BLOCKS} blocks (~3 seconds)")
+print(f"Detection Threshold: {THRESHOLD_DB}dB")
 print("=" * 60)
 print()
 
-# Global variables
 noise_floor_db = -60.0  
 meteor_count = 1
 processed_blocks = 0
 
 # Event State Machine Variables
-in_alert = False          # Are we currently tracking a loud signal?
-alert_start_block = 0     # When did the loud signal start?
-alert_max_db = -999.0     # What is the loudest peak we've seen during this event?
-silence_blocks = 0        # NEW: Counter for our drop-out tolerance
+in_alert = False          
+alert_start_block = 0     
+alert_max_db = -999.0     
+silence_blocks = 0        
 
-# Diagnostic tracking
 power_db_min = 999.0
 power_db_max = -999.0
 
 # --- Function to check/create the CSV file ---
 def setup_csv():
+    """
+    Checks if the CSV file exists. Writes the header if new.
+    Logs the Session Metadata as a comment line.
+    """
     global meteor_count
-    if not os.path.exists(CSV_FILE_PATH):
+    file_exists = os.path.exists(CSV_FILE_PATH)
+    
+    if not file_exists:
         print("📄 CSV file not found, creating a new one...")
         with open(CSV_FILE_PATH, 'w', newline='') as file:
             writer = csv.writer(file)
+            # Added new metadata columns to the end of the header!
             writer.writerow([
                 "RowName", "ObjectType", 
                 "ObjectSpawnLocation_X", "ObjectSpawnLocation_Y", "ObjectSpawnLocation_Z",
-                "ObjectScale_X", "ObjectScale_Y", "ObjectScale_Z"
+                "ObjectScale_X", "ObjectScale_Y", "ObjectScale_Z",
+                "Timestamp", "Duration_Blocks", "PeakPower_dB", "Delta_dB"
             ])
         meteor_count = 1
-        print("✅ CSV file created successfully.")
     else:
         with open(CSV_FILE_PATH, 'r', newline='') as file:
             reader = csv.reader(file)
             all_rows = list(reader)
-            meteor_count = len(all_rows) 
+            # Count only rows that start with "Meteor" to avoid counting session headers
+            meteor_count = sum(1 for row in all_rows if len(row) > 0 and row[0].startswith("Meteor")) + 1
         print(f"✅ CSV file found. Starting count from: Meteor{meteor_count}")
+    
+    # Write the Session Metadata Header (Prefixed with '#' so Unreal ignores it)
+    session_time = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    session_info = [f"# --- SESSION START | Time: {session_time} | Thresh: {THRESHOLD_DB}dB | Tol: {EVENT_TOLERANCE_BLOCKS} blks ---"]
+    
+    with open(CSV_FILE_PATH, 'a', newline='') as file:
+        writer = csv.writer(file)
+        writer.writerow(session_info)
+    
+    print("✅ Session metadata logged.")
     print()
 
 # --- Main Processing Loop ---
 def process_stream():
     global noise_floor_db, meteor_count, processed_blocks
     global power_db_min, power_db_max
-    global in_alert, alert_start_block, alert_max_db
+    global in_alert, alert_start_block, alert_max_db, silence_blocks
     
     try:
         stream = sys.stdin.buffer
         print("🔧 Waiting for RTL-SDR data stream...\n")
         
         while True:
-            # 1: Read I/Q Data from the Stream
+            # STEP 1: Read I/Q Data
             block_bytes = stream.read(BLOCK_SIZE_IQ * 2) 
             if len(block_bytes) < BLOCK_SIZE_IQ * 2:
                 print("\n⚠️  End of stream detected.")
                 break
             
-            # 2: Normalize I/Q Data
+            # STEP 2 & 3: Normalize and De-interleave
             iq_samples = (np.frombuffer(block_bytes, dtype=np.uint8).astype(np.float64) - 127.5) / 127.5
-            
-            # 3: De-interleave I and Q Samples
             i_samples = iq_samples[0::2] 
             q_samples = iq_samples[1::2] 
 
-            # 4: Calculate Signal Power
+            # STEP 4: Calculate Power
             instantaneous_power = np.square(i_samples) + np.square(q_samples)
-            
             if PEAK_DETECTION:
                 power = np.percentile(instantaneous_power, PEAK_PERCENTILE)
             else:
@@ -132,7 +134,7 @@ def process_stream():
             
             power_db = 10 * np.log10(power + 1e-9)
 
-            # 5: Calibration Phase
+            # STEP 5: Calibration
             if processed_blocks < CALIBRATION_BLOCKS:
                 if processed_blocks == 0:
                     noise_floor_db = power_db  
@@ -149,11 +151,10 @@ def process_stream():
                     print(f"🔄 Calibrating... {progress:.0f}% complete (Noise Floor: {noise_floor_db:.2f}dB)")
 
                 if processed_blocks == CALIBRATION_BLOCKS:
-                    print(f"\n✅ CALIBRATION COMPLETE")
-                    print(f"Final Noise Floor: {noise_floor_db:.2f}dB\n🎯 ARMED.\n")
+                    print(f"\n✅ CALIBRATION COMPLETE\nFinal Noise Floor: {noise_floor_db:.2f}dB\n🎯 ARMED.\n")
                     power_db_min, power_db_max = 999.0, -999.0
             
-            # 6: Armed Detector Phase (The State Machine)
+            # STEP 6: Armed Detector (State Machine)
             else:
                 current_thresh = noise_floor_db + THRESHOLD_DB
 
@@ -161,19 +162,13 @@ def process_stream():
                     power_db_min = min(power_db_min, power_db)
                     power_db_max = max(power_db_max, power_db)
 
-                # --- STATE MACHINE LOGIC ---
-                
-                # Check if the current power is above our tripwire
                 is_above_thresh = power_db > current_thresh
                 
+                # --- STATE 1: ALERT MODE (Signal is loud) ---
                 if is_above_thresh:
-                    # ---------------------------------------------------
-                    # STATE: ALERT MODE (Signal is loud)
-                    # ---------------------------------------------------
-                    silence_blocks = 0  # Reset our patience counter because we hear signal!
+                    silence_blocks = 0  # Reset patience counter!
                     
                     if not in_alert:
-                        # EVENT JUST STARTED!
                         in_alert = True
                         alert_start_block = processed_blocks
                         alert_max_db = power_db
@@ -181,38 +176,25 @@ def process_stream():
                             sys.stdout.write(f"\r⚠️ SPIKE DETECTED! Analyzing duration...                      ")
                             sys.stdout.flush()
                     else:
-                        # WE ARE IN THE MIDDLE OF AN EVENT
-                        # Keep track of the absolute highest peak we see during this event
                         if power_db > alert_max_db:
                             alert_max_db = power_db
-                    
-                    # *CRITICAL*: We DO NOT update the noise floor while in Alert Mode.
-                    # If we did, an airplane would pull the noise floor up with it!
-                
+                            
+                # --- STATE 2: SIGNAL DROPPED ---
                 else:
-                    # ---------------------------------------------------
-                    # STATE: IDLE MODE (Signal is quiet)
-                    # ---------------------------------------------------
                     if in_alert:
-                        # THE SIGNAL JUST DIPPED BELOW THRESHOLD.
-                        # Instead of ending it instantly, we test our patience.
+                        # Hysteresis: Test our patience before ending the event
                         silence_blocks += 1
                         
                         if silence_blocks >= EVENT_TOLERANCE_BLOCKS:
-                            # OUT OF PATIENCE! AN EVENT TRULY FINISHED! 
                             in_alert = False
-                            
-                            # Calculate how many blocks the event lasted 
-                            # (We subtract the tolerance blocks so they don't artificially inflate the duration)
+                            # Calculate real duration (subtract tolerance blocks)
                             event_duration = (processed_blocks - EVENT_TOLERANCE_BLOCKS) - alert_start_block
                             
                             if DEBUG_PRINT:
-                                print("\n") # Clear the line
+                                print("\n") 
                                 
-                            # If the event was short, it's a meteor!
                             if event_duration <= MAX_EVENT_BLOCKS:
-                                
-                                # We use the MAX power seen during the event for our math
+                                # IT'S A METEOR!
                                 delta_db = alert_max_db - current_thresh
                                 timestamp = datetime.datetime.now().strftime("%H:%M:%S")
                                 
@@ -227,12 +209,14 @@ def process_stream():
                                 loc_x = (meteor_count % 10) * 50 
                                 loc_y = ((meteor_count // 10) % 10) * 50  
                                 
-                                # --- SCALE FIX MATH ---
-                                # Multiply the dB difference to heavily exaggerate visual sizes in UE
                                 raw_scale = 1.0 + (delta_db * 3.0)
                                 scale = np.clip(raw_scale, 0.5, 10.0) 
                                 
-                                new_row = [row_name, "Sphere", loc_x, loc_y, 50, scale, scale, scale]
+                                # NEW: Appending the metadata columns to the end!
+                                new_row = [
+                                    row_name, "Sphere", loc_x, loc_y, 50, scale, scale, scale,
+                                    timestamp, event_duration, round(alert_max_db, 2), round(delta_db, 2)
+                                ]
                                 
                                 try:
                                     with open(CSV_FILE_PATH, 'a', newline='') as file:
@@ -244,12 +228,11 @@ def process_stream():
                                     print(f"❌ Error writing to CSV: {e}\n")
                                     
                             else:
-                                # If the event was too long, it was an airplane. Throw it out!
                                 print(f"✈️ REJECTED: Event lasted too long ({event_duration} blocks). Likely airplane/interference.\n")
-
+                    
+                    # --- STATE 3: TRUE IDLE ---
                     else:
-                        # NOTHING IS HAPPENING (True Idle)
-                        # Safe to update the noise floor and print normal diagnostics
+                        # Update adaptive noise floor
                         if SENSITIVITY_BOOST:
                             if power_db < noise_floor_db:
                                 noise_floor_db = power_db
@@ -262,35 +245,27 @@ def process_stream():
                             sys.stdout.write('\r' + msg)
                             sys.stdout.flush()
 
-                            # ---------------------------------------------------
-                            # PERIODIC DIAGNOSTIC OUTPUT
-                            # ---------------------------------------------------
-                            # Prints detailed stats every 45 blocks (~3 seconds)
-                            # to help you monitor signal health and gain levels.
+                            # Periodic diagnostics
                             if DIAGNOSTIC_MODE and processed_blocks % 45 == 0:
                                 signal_range = power_db_max - power_db_min
-                                print("\n") # Break the single-line print so it formats cleanly
+                                print("\n") 
                                 print(f"📊 [DIAGNOSTIC] Block Range Stats (Last ~3 sec):")
                                 print(f"   Min Power: {power_db_min:.2f}dB | Max Power: {power_db_max:.2f}dB | Range: {signal_range:.2f}dB")
                                 
-                                # Quick interpretation of the signal health
                                 if signal_range < 0.5:
-                                    print(f"   ⚠️  WARNING: Signal too stable! Is gain too high? (Try reducing to 30-40 dB)")
+                                    print(f"   ⚠️  WARNING: Signal too stable! Is gain too high?")
                                 elif signal_range < 1.5:
                                     print(f"   ⚡ Signal variation is low but present.")
-                                    # Warn you if your variation is physically smaller than your tripwire
                                     if signal_range < THRESHOLD_DB:
-                                        print(f"   💡 SUGGESTION: Range < Threshold. You may never trigger a hit. Try increasing gain.")
+                                        print(f"   💡 SUGGESTION: Range < Threshold. You may never trigger a hit.")
                                 else:
                                     print(f"   ✅ Good signal variation detected!")
                                 
-                                # Show exactly what the current math is seeing
                                 print(f"   Current Instantaneous Power Stats:")
                                 power_95 = 10 * np.log10(np.percentile(instantaneous_power, 95) + 1e-9)
                                 power_max = 10 * np.log10(np.max(instantaneous_power) + 1e-9)
                                 print(f"      As dB -> 95th Percentile: {power_95:.2f}dB | Absolute Max: {power_max:.2f}dB\n")
                                 
-                                # Reset trackers for the next 3-second window
                                 power_db_min = 999.0
                                 power_db_max = -999.0
 

@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "Please cite the software release and the dataset used in your analysis."
+title: "Radio Meteor Observatory"
+type: software
+authors:
+  - family-names: Kulkarni
+    given-names: Shreevallabh Sunil
+    orcid: "https://orcid.org/0009-0004-6252-5862"
+abstract: "Single-station radio burst detection and interactive visualization of meteor-scatter candidates in Unreal Engine."
+keywords:
+  - radio astronomy
+  - meteor scatter
+  - software-defined radio
+  - virtual reality
