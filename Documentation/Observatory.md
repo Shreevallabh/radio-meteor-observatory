@@ -7,7 +7,7 @@ The brightest part of the trail represents an event moving through a stylized sk
 | Instrument reading | Meaning | Display mapping |
 | --- | --- | --- |
 | Event ID and time | Identifier (`FM_*`, `Meteor_*`, or legacy `Meteor*`) and recorded timestamp | Displays `UTC` for FM/Geminids records and `local` for legacy v6 rows. |
-| Duration | `Blocks * 64 ms` (`65,536 / 1,024,000 s`) for FM/Geminids, or `68.27 ms` for legacy rows | Drives a fast entry flash (`0.28–0.50 s`, `FlashFrac`) followed by a fading ionized wake (`0.70–3.00 s`). |
+| Duration | `Blocks * 64 ms` (`65,536 / 1,024,000 s`) for FM/Geminids, or `68.27 ms` for legacy rows | Drives a fast entry flash (`0.26–0.48 s`, `FlashFrac`) followed by a tapering wake (`0.25–1.35 s`) fading back-to-front. |
 | Peak | Maximum in-band power during the event | Relative dBFS value shown on the readout. |
 | Noise floor | Estimated background baseline at trigger | Relative dBFS value shown on the readout. |
 | Above trigger | Peak minus baseline floor minus threshold margin | Higher margins increase streak brightness and intensity scaling. |

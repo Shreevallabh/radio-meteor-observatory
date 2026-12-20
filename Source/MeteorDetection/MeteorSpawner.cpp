@@ -215,9 +215,9 @@ void AMeteorSpawner::DisplayEvent(const FMeteorEvent& Event, bool bTest)
         Trails[0].Plane->DestroyComponent();
         Trails.RemoveAt(0);
     }
-    // Separate fast optical entry from the lingering ionized trail that sustains the radio echo.
-    const float FlashSeconds = FMath::Clamp(0.28f + 0.06f * EchoSeconds, 0.28f, 0.50f);
-    const float WakeSeconds = FMath::Clamp(0.60f + 0.75f * EchoSeconds, 0.70f, 3.00f);
+    // Separate fast optical entry from the brief fading ablation wake behind the head.
+    const float FlashSeconds = FMath::Clamp(0.26f + 0.06f * EchoSeconds, 0.26f, 0.48f);
+    const float WakeSeconds = FMath::Clamp(0.22f + 0.35f * EchoSeconds, 0.25f, 1.35f);
 
     FVisibleTrail& Trail = Trails.AddDefaulted_GetRef();
     Trail.Lifetime = FlashSeconds + WakeSeconds;
