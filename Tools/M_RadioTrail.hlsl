@@ -21,7 +21,7 @@ float headCore = 5.4 * exp(-(behind * behind * 520.0 + (y * y) / (headWidth * he
 float headHalo = 0.36 * exp(-(behind * behind * 85.0 + y * y * 145.0));
 
 // Traveling tail decays from the entry end forward so no rigid line stays behind.
-float tailDecay = lerp(0.11, 0.22, saturate((Strength - 0.75) / 1.25));
+float tailDecay = lerp(0.15, 0.26, saturate((Strength - 0.75) / 1.25));
 float tailFade = passed * exp(-max(0.0, sincePass) / tailDecay) * (1.0 - smoothstep(0.86, 1.0, Age));
 float tailWidth = 0.016 + 0.006 * Strength + 0.025 * saturate(sincePass / 0.35);
 float tailProfile = exp(-(y * y) / (tailWidth * tailWidth));

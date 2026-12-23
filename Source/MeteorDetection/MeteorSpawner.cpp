@@ -185,13 +185,22 @@ void AMeteorSpawner::DisplayEvent(const FMeteorEvent& Event, bool bTest)
     // A single station cannot recover direction. Use a repeatable illustrative path.
     FRandomStream Random(GetTypeHash(Event.Timestamp + Event.Id));
     FRotator Aim = Camera->GetCameraRotation();
-    Aim.Pitch = FMath::Clamp(Aim.Pitch + Random.FRandRange(6.0f, 22.0f), 10.0, 75.0);
-    Aim.Yaw += Random.FRandRange(-28.0f, 28.0f);
+    // Favor the left, right, and upper sky so meteors feel natural instead of centered.
+    const float Side = Random.RandBool() ? 1.0f : -1.0f;
+    const float YawOffset = Random.FRand() < 0.70f
+        ? Side * Random.FRandRange(22.0f, 44.0f)
+        : Random.FRandRange(-20.0f, 20.0f);
+    Aim.Pitch = FMath::Clamp(Aim.Pitch + Random.FRandRange(4.0f, 26.0f), 11.0, 75.0);
+    Aim.Yaw += YawOffset;
     Aim.Roll = 0;
     const FVector Center = Camera->GetCameraLocation() + Aim.Vector() * 10000;
     const FVector Right = FRotationMatrix(Aim).GetUnitAxis(EAxis::Y);
     const FVector Down = -FRotationMatrix(Aim).GetUnitAxis(EAxis::Z);
-    const FVector Path = Right * (Random.RandBool() ? 1 : -1) + Down * Random.FRandRange(0.3f, 0.7f);
+    // Angle peripheral meteors mostly inward so long streaks stay within view.
+    const float DirSign = (FMath::Abs(YawOffset) > 25.0f && Random.FRand() < 0.75f)
+        ? -FMath::Sign(YawOffset)
+        : (Random.RandBool() ? 1.0f : -1.0f);
+    const FVector Path = Right * DirSign + Down * Random.FRandRange(0.3f, 0.7f);
     const float Strength = FMath::Clamp(0.75f + 0.45f * FMath::Sqrt(Event.MarginDb), 0.75f, 2.0f);
     const float EchoSeconds = Event.ReportedSeconds();
 
@@ -230,8 +239,8 @@ void AMeteorSpawner::DisplayEvent(const FMeteorEvent& Event, bool bTest)
     Trail.Plane->SetMaterial(0, Trail.Material);
     Trail.Plane->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Trail.Plane->SetCastShadow(false);
-    const float Length = 24.0f + 8.0f * FMath::Min(EchoSeconds, 3.5f);
-    const float Width = FMath::Max(4.6f, Length * 0.12f);
+    const float Length = 38.0f + 9.0f * FMath::Min(EchoSeconds, 3.5f);
+    const float Width = FMath::Max(4.8f, Length * 0.11f);
     const FQuat Orientation = FRotationMatrix::MakeFromXZ(Path, -Aim.Vector()).ToQuat();
     Trail.Plane->SetWorldTransform(FTransform(Orientation, Center, FVector(Length, Width, 1.0f)));
     Trail.Plane->RegisterComponent();
