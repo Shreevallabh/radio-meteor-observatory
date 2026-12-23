@@ -23,7 +23,9 @@ AObserverPawn::AObserverPawn()
     Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Observer"));
     Camera->SetupAttachment(RootComponent);
     Camera->bLockToHmd = true;
-    Camera->SetRelativeRotation(FRotator(4, 0, 0));
+    // Wider desktop sky view; OpenXR overrides FieldOfView with the headset's native optics.
+    Camera->FieldOfView = 106.0f;
+    Camera->SetRelativeRotation(FRotator(11.0f, 0.0f, 0.0f));
 }
 
 void AObserverPawn::Tick(float DeltaSeconds)

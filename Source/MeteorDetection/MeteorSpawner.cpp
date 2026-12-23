@@ -102,7 +102,7 @@ void AMeteorSpawner::PositionPanel()
     const APlayerCameraManager* Camera = GetWorld()->GetFirstPlayerController()->PlayerCameraManager;
     FRotator Bearing = Camera->GetCameraRotation();
     Bearing.Roll = 0;
-    Bearing.Pitch = bHeadset ? -12.0f : Bearing.Pitch - 14.0f;
+    Bearing.Pitch = bHeadset ? -12.0f : Bearing.Pitch - 19.0f;
     const FVector Position = Camera->GetCameraLocation() + Bearing.Vector() * 200;
     const FVector Normal = bHeadset ? -Bearing.Vector() : -Camera->GetCameraRotation().Vector();
     Panel->SetWorldLocationAndRotation(Position, Normal.Rotation());
@@ -185,8 +185,8 @@ void AMeteorSpawner::DisplayEvent(const FMeteorEvent& Event, bool bTest)
     // A single station cannot recover direction. Use a repeatable illustrative path.
     FRandomStream Random(GetTypeHash(Event.Timestamp + Event.Id));
     FRotator Aim = Camera->GetCameraRotation();
-    Aim.Pitch = FMath::Clamp(Aim.Pitch + Random.FRandRange(9, 16), 9.0, 75.0);
-    Aim.Yaw += Random.FRandRange(-14, 14);
+    Aim.Pitch = FMath::Clamp(Aim.Pitch + Random.FRandRange(6.0f, 22.0f), 10.0, 75.0);
+    Aim.Yaw += Random.FRandRange(-28.0f, 28.0f);
     Aim.Roll = 0;
     const FVector Center = Camera->GetCameraLocation() + Aim.Vector() * 10000;
     const FVector Right = FRotationMatrix(Aim).GetUnitAxis(EAxis::Y);
@@ -230,8 +230,8 @@ void AMeteorSpawner::DisplayEvent(const FMeteorEvent& Event, bool bTest)
     Trail.Plane->SetMaterial(0, Trail.Material);
     Trail.Plane->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Trail.Plane->SetCastShadow(false);
-    const float Length = 52.0f + 10.0f * FMath::Min(EchoSeconds, 3.5f);
-    const float Width = Length * 0.10f;
+    const float Length = 24.0f + 8.0f * FMath::Min(EchoSeconds, 3.5f);
+    const float Width = FMath::Max(4.6f, Length * 0.12f);
     const FQuat Orientation = FRotationMatrix::MakeFromXZ(Path, -Aim.Vector()).ToQuat();
     Trail.Plane->SetWorldTransform(FTransform(Orientation, Center, FVector(Length, Width, 1.0f)));
     Trail.Plane->RegisterComponent();
