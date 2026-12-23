@@ -185,20 +185,20 @@ void AMeteorSpawner::DisplayEvent(const FMeteorEvent& Event, bool bTest)
     // A single station cannot recover direction. Use a repeatable illustrative path.
     FRandomStream Random(GetTypeHash(Event.Timestamp + Event.Id));
     FRotator Aim = Camera->GetCameraRotation();
-    // Favor the left, right, and upper sky so meteors feel natural instead of centered.
-    const float Side = Random.RandBool() ? 1.0f : -1.0f;
-    const float YawOffset = Random.FRand() < 0.70f
-        ? Side * Random.FRandRange(22.0f, 44.0f)
-        : Random.FRandRange(-20.0f, 20.0f);
     Aim.Pitch = FMath::Clamp(Aim.Pitch + Random.FRandRange(4.0f, 26.0f), 11.0, 75.0);
-    Aim.Yaw += YawOffset;
+    // Pick a true horizontal screen angle (106 deg FOV) and compensate for cos(Pitch) foreshortening.
+    const float Side = Random.RandBool() ? 1.0f : -1.0f;
+    const float HorizAngle = Random.FRand() < 0.80f
+        ? Side * Random.FRandRange(30.0f, 48.0f)
+        : Random.FRandRange(-26.0f, 26.0f);
+    const float CosPitch = FMath::Max(0.35f, FMath::Cos(FMath::DegreesToRadians(Aim.Pitch)));
+    Aim.Yaw += HorizAngle / CosPitch;
     Aim.Roll = 0;
     const FVector Center = Camera->GetCameraLocation() + Aim.Vector() * 10000;
     const FVector Right = FRotationMatrix(Aim).GetUnitAxis(EAxis::Y);
     const FVector Down = -FRotationMatrix(Aim).GetUnitAxis(EAxis::Z);
-    // Angle peripheral meteors mostly inward so long streaks stay within view.
-    const float DirSign = (FMath::Abs(YawOffset) > 25.0f && Random.FRand() < 0.75f)
-        ? -FMath::Sign(YawOffset)
+    const float DirSign = (FMath::Abs(HorizAngle) > 40.0f && Random.FRand() < 0.65f)
+        ? -FMath::Sign(HorizAngle)
         : (Random.RandBool() ? 1.0f : -1.0f);
     const FVector Path = Right * DirSign + Down * Random.FRandRange(0.3f, 0.7f);
     const float Strength = FMath::Clamp(0.75f + 0.45f * FMath::Sqrt(Event.MarginDb), 0.75f, 2.0f);
