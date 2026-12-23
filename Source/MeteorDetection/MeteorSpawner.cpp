@@ -14,6 +14,23 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogMeteor, Log, All);
 
+namespace
+{
+    void GetFrustumTangents(const APlayerController* Player, const APlayerCameraManager* Camera,
+        float& OutTanHalfH, float& OutTanHalfV)
+    {
+        int32 ViewW = 0;
+        int32 ViewH = 0;
+        Player->GetViewportSize(ViewW, ViewH);
+        const float Aspect = (ViewW > 0 && ViewH > 0)
+            ? static_cast<float>(ViewW) / static_cast<float>(ViewH)
+            : (16.0f / 9.0f);
+        const float HalfFovH = FMath::DegreesToRadians(FMath::Clamp(Camera->GetFOVAngle(), 60.0f, 130.0f) * 0.5f);
+        OutTanHalfH = FMath::Tan(HalfFovH);
+        OutTanHalfV = OutTanHalfH / Aspect;
+    }
+}
+
 AMeteorSpawner::AMeteorSpawner()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -99,13 +116,42 @@ void AMeteorSpawner::PositionPanel()
     {
         return; // Keep the readout stable in the room while the visitor looks up.
     }
-    const APlayerCameraManager* Camera = GetWorld()->GetFirstPlayerController()->PlayerCameraManager;
-    FRotator Bearing = Camera->GetCameraRotation();
-    Bearing.Roll = 0;
-    Bearing.Pitch = bHeadset ? -12.0f : Bearing.Pitch - 19.0f;
-    const FVector Position = Camera->GetCameraLocation() + Bearing.Vector() * 200;
-    const FVector Normal = bHeadset ? -Bearing.Vector() : -Camera->GetCameraRotation().Vector();
-    Panel->SetWorldLocationAndRotation(Position, Normal.Rotation());
+    const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+    const APlayerCameraManager* Camera = Player->PlayerCameraManager;
+    if (bHeadset)
+    {
+        FRotator Bearing = Camera->GetCameraRotation();
+        Bearing.Roll = 0;
+        Bearing.Yaw -= 18.0f;
+        Bearing.Pitch = -14.0f;
+        const FVector Position = Camera->GetCameraLocation() + Bearing.Vector() * 200;
+        Panel->SetWorldLocationAndRotation(Position, (-Bearing.Vector()).Rotation());
+        bPanelPlaced = true;
+        return;
+    }
+
+    float TanHalfH = 1.0f;
+    float TanHalfV = 0.5625f;
+    GetFrustumTangents(Player, Camera, TanHalfH, TanHalfV);
+    const FRotationMatrix CamBasis(Camera->GetCameraRotation());
+    const FVector CamForward = CamBasis.GetUnitAxis(EAxis::X);
+    const FVector CamRight = CamBasis.GetUnitAxis(EAxis::Y);
+    const FVector CamUp = CamBasis.GetUnitAxis(EAxis::Z);
+
+    const float Dist = 200.0f;
+    const float HalfW = Dist * TanHalfH;
+    const float HalfH = Dist * TanHalfV;
+    const FVector2D PanelSize = Panel->GetDrawSize() * Panel->GetComponentScale().Y;
+    const float MarginX = HalfW * 0.06f;
+    const float MarginY = HalfH * 0.08f;
+    const float OffsetRight = FMath::Min(-HalfW + MarginX + PanelSize.X * 0.5f, 0.0f);
+    const float OffsetUp = -HalfH + MarginY + PanelSize.Y * 0.5f;
+
+    const FVector Position = Camera->GetCameraLocation()
+        + CamForward * Dist
+        + CamRight * OffsetRight
+        + CamUp * OffsetUp;
+    Panel->SetWorldLocationAndRotation(Position, (-CamForward).Rotation());
     bPanelPlaced = true;
 }
 
@@ -181,26 +227,40 @@ void AMeteorSpawner::DisplayEvent(const FMeteorEvent& Event, bool bTest)
     const TCHAR* Mode = bTest ? TEXT("Test") : ReplayIndex != INDEX_NONE ? TEXT("Replay") : TEXT("Candidate");
     UE_LOG(LogMeteor, Log, TEXT("%s %s: %d blocks, margin %.2f dB"), Mode, *Event.Id, Event.Blocks, Event.MarginDb);
 
-    const APlayerCameraManager* Camera = GetWorld()->GetFirstPlayerController()->PlayerCameraManager;
+    const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+    const APlayerCameraManager* Camera = Player->PlayerCameraManager;
     // A single station cannot recover direction. Use a repeatable illustrative path.
     FRandomStream Random(GetTypeHash(Event.Timestamp + Event.Id));
-    FRotator Aim = Camera->GetCameraRotation();
-    Aim.Pitch = FMath::Clamp(Aim.Pitch + Random.FRandRange(4.0f, 26.0f), 11.0, 75.0);
-    // Pick a true horizontal screen angle (106 deg FOV) and compensate for cos(Pitch) foreshortening.
+    float TanHalfH = 1.0f;
+    float TanHalfV = 0.5625f;
+    GetFrustumTangents(Player, Camera, TanHalfH, TanHalfV);
+    const FRotationMatrix CamBasis(Camera->GetCameraRotation());
+    const FVector CamForward = CamBasis.GetUnitAxis(EAxis::X);
+    const FVector CamRight = CamBasis.GetUnitAxis(EAxis::Y);
+    const FVector CamUp = CamBasis.GetUnitAxis(EAxis::Z);
+
+    // Sample in camera frustum space so meteors span the wide horizontal sky
+    // without spherical yaw-pitch coupling pushing them past the top edge.
     const float Side = Random.RandBool() ? 1.0f : -1.0f;
-    const float HorizAngle = Random.FRand() < 0.80f
-        ? Side * Random.FRandRange(30.0f, 48.0f)
-        : Random.FRandRange(-26.0f, 26.0f);
-    const float CosPitch = FMath::Max(0.35f, FMath::Cos(FMath::DegreesToRadians(Aim.Pitch)));
-    Aim.Yaw += HorizAngle / CosPitch;
+    const float ScreenX = Random.FRand() < 0.78f
+        ? Side * Random.FRandRange(0.35f, 0.76f)
+        : Random.FRandRange(-0.32f, 0.32f);
+    constexpr float MinSkyZ = 0.18f; // Clear the 3.3 deg mountain silhouette with room for trail slope.
+    const float ApproxLen = FMath::Sqrt(1.0f + FMath::Square(ScreenX * TanHalfH));
+    const float HorizonY = (MinSkyZ * ApproxLen - CamForward.Z) / FMath::Max(0.25f, CamUp.Z * TanHalfV);
+    const float MinScreenY = FMath::Clamp(HorizonY, -0.40f, 0.45f);
+    const float ScreenY = Random.FRandRange(MinScreenY, 0.56f);
+
+    const FVector Dir = (CamForward + CamRight * (ScreenX * TanHalfH) + CamUp * (ScreenY * TanHalfV)).GetSafeNormal();
+    FRotator Aim = Dir.Rotation();
     Aim.Roll = 0;
-    const FVector Center = Camera->GetCameraLocation() + Aim.Vector() * 10000;
+    const FVector Center = Camera->GetCameraLocation() + Dir * 10000;
     const FVector Right = FRotationMatrix(Aim).GetUnitAxis(EAxis::Y);
     const FVector Down = -FRotationMatrix(Aim).GetUnitAxis(EAxis::Z);
-    const float DirSign = (FMath::Abs(HorizAngle) > 40.0f && Random.FRand() < 0.65f)
-        ? -FMath::Sign(HorizAngle)
+    const float DirSign = (FMath::Abs(ScreenX) > 0.52f && Random.FRand() < 0.75f)
+        ? -FMath::Sign(ScreenX)
         : (Random.RandBool() ? 1.0f : -1.0f);
-    const FVector Path = Right * DirSign + Down * Random.FRandRange(0.3f, 0.7f);
+    const FVector Path = Right * DirSign + Down * Random.FRandRange(0.3f, 0.65f);
     const float Strength = FMath::Clamp(0.75f + 0.45f * FMath::Sqrt(Event.MarginDb), 0.75f, 2.0f);
     const float EchoSeconds = Event.ReportedSeconds();
 
