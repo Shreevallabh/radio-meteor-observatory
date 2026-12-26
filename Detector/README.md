@@ -1,97 +1,102 @@
-# Radio event detector
+# Radio event detectors
 
-Use Python 3.10 or newer. Run the examples from the project root in **Windows Command Prompt**. The script locates `Content\Data` relative to its own location. You can leave the source in this repository and run it from a different working directory.
+Use Python 3.10 or newer from **Windows Command Prompt** in the repository root. The scripts locate `Content\Data` automatically relative to this folder so live detections appear directly in Unreal Engine.
 
-## Try the visualization
+## Setup and overrides
 
-Start Play or VR Preview in Unreal, then run the following command.
+Install the signal-processing dependencies:
 
 ```bat
-py -3.13 Detector\meteor_detector.py --demo
+py -m pip install -r Detector\requirements.txt
 ```
 
-Keep the detector console focused for keyboard shortcuts. With a headset on, a second operator can use the console. Test mode uses only the Python standard library.
+This installs `numpy>=1.23` and `scipy>=1.10`. The legacy broadband `--demo` and `--test-once` modes use only the Python standard library.
+
+No personal paths are embedded in the scripts or launchers. You can override defaults with environment variables, CLI flags, or by uncommenting the placeholder lines at the top of any `Detector\run_*.cmd` file:
+
+| Setting | Default | Override |
+| --- | --- | --- |
+| Python executable (`.cmd` launchers) | `py`, falling back to `python` | `PY_EXE=C:\path\to\python.exe` |
+| `rtl_sdr` executable | `rtl_sdr` on `PATH` | `RTL_SDR_EXE=C:\path\to\rtl-sdr\rtl_sdr.exe` or `--rtl-sdr-exe` |
+| Observation output folder | `<repo>\Content\Data` | `METEOR_DATA_DIR=C:\path\to\observations` or `--data-dir` / `--out-root` |
+
+If you redirect detector output away from `Content\Data`, start Unreal with `-MeteorDataDir="C:\path\to\observations"` so both programs watch the same directory.
+
+## Primary pipeline: narrowband FM forward scatter
+
+### 1. Survey your local FM band
+
+`scan_fm_band.py` captures ten overlapping 2.048 MS/s chunks spanning 88.1–107.9 MHz (5 s per chunk by default), measures channel power, checks adjacent channels (`+-200 kHz`, `+-400 kHz`), evaluates the 19 kHz stereo pilot SNR at 256 kS/s, and skips chunks where the R82XX tuner reports `PLL not locked`.
+
+```bat
+Detector\run_fm_scan.cmd
+```
+
+Pick a top-ranked channel with `Rail% = 0.00` and low `19kPilot_dB`. If ADC rail saturation appears, re-run with lower gain (for example `Detector\run_fm_scan.cmd --gain-db 16`).
+
+### 2. Run the live FM detector
+
+```bat
+Detector\run_fm_detector.cmd <target_mhz> [gain_db] [threshold_db]
+Detector\run_fm_detector.cmd 107.5 36 1.0
+```
+
+Live defaults are `gain_db = 36` and `threshold_db = 1.0`. The detector captures 1.024 MS/s unsigned 8-bit I/Q, tunes **100 kHz below** the target FM channel center to keep the RTL-SDR DC spike out of the passband, and processes `65,536`-sample blocks (`64.00 ms` each) using a 1024-point Hann-windowed Welch PSD (`1.0 kHz` bins).
+
+- **Target band:** `+-25 kHz` around the empty channel center.
+- **Broadband RFI subtraction:** computes the positive part of the median power rise across four inter-channel guard gaps (`-500`, `-300`, `+100`, `+300 kHz` from target) and subtracts it from the target rise before thresholding.
+- **Adjacent-channel monitoring:** tracks `+-200 kHz` neighbors as diagnostic context.
+- **Duration gate:** requires at least `2` consecutive high blocks (`>= 128 ms`), closes after `6` quiet hysteresis blocks (`384 ms`), and rejects events longer than `156` blocks (`~10 s`). Tracking past `468` blocks (`~30 s`) triggers a fresh 100-block (`6.4 s`) recalibration.
+- **Stereo pilot check & `StationOn` suppression:** decimates each candidate clip to 256 kS/s, applies a 30 kHz pre-filter, and measures 19 kHz pilot SNR before, during, and after the burst. If the pre-event pilot already exceeds `15.0 dB` (indicating a continuous local station rather than a quiet channel), the event is labeled `StationOn` and kept out of `meteor_data.csv` and `IQ_fm\`.
+
+### Console hotkeys (Windows)
 
 | Key | Effect |
 | --- | --- |
-| M | Append one synthetic event. Repeated presses cycle through medium, weak and strong examples. |
-| E | Toggle icons for subsequent console lines. Start with `--no-emoji` for clean screenshots. |
-| Q | End the session. Ctrl+C also stops the process. |
+| `+` / `=` | Raise threshold by `0.1 dB` |
+| `-` / `_` | Lower threshold by `0.1 dB` (minimum `0.2 dB`) |
+| `M` | Append a synthetic `Test_*` marker to `meteor_test.csv` |
+| `E` | Toggle console icons for subsequent lines |
+| `Q` | Quit cleanly and flush session diagnostics |
 
-For a repeatable one-shot check, use `py -3.13 Detector\meteor_detector.py --test-once --no-emoji`. This appends one marker and exits. Both modes exercise the CSV-to-Unreal path. Automated tests below exercise signal processing separately.
+### Output files
 
-## Capture live candidates
+| File | Location | Contents |
+| --- | --- | --- |
+| `meteor_data.csv` | `Content\Data\` (shared with Unreal) | 6-column live candidate feed (`RowName, Timestamp, Duration_Blocks, PeakPower_dB, Delta_dB, NoiseFloor_dB`); timestamps are event-start UTC. |
+| `meteor_test.csv` | `Content\Data\` (shared with Unreal) | Synthetic `Test_*` markers kept separate from real candidates. |
+| `meteor_events_fm.csv` | `Content\Data\FM_<MHz>_<stamp>\` | 20-column record for every `Meteor`, `StationOn`, `TooShort`, and `Long` event, including guard/adjacent rises, 19 kHz pilot pre/burst/post SNR, `Core5k_dB`, `Asym_dB`, and `PostDrop_dB`. |
+| `meteor_diagnostics_fm.csv` | `Content\Data\FM_<MHz>_<stamp>\` | Session summary written on exit. |
+| `IQ_fm\*.cu8` | `Content\Data\FM_<MHz>_<stamp>\` | Filtered, decimated `256 kS/s` complex unsigned 8-bit clips for `Meteor` events (up to `300` clips per run): `15` pre-event blocks (`960 ms`), the triggered event duration, and `6` post-event quiet blocks (`384 ms`). |
+| `fm_session.log` | `Content\Data\FM_<MHz>_<stamp>\` | Timestamped console transcript. |
 
-Install NumPy in the Python environment used to run the script. Adjust the Python launcher version if needed.
+Treat every `Meteor` trigger as an unverified candidate. A 19 kHz stereo pilot indicates FM broadcast modulation structure, not conclusive proof of meteor-scatter propagation; aircraft scatter, tropospheric fading, nearby transmitters, and local electronics can still cause triggers.
 
-```bat
-py -3.13 -m pip install -r Detector\requirements.txt
-rtl_sdr -f 90.1M -s 240000 -g 40 - | py -3.13 Detector\meteor_detector.py --frequency-mhz 90.1 --gain-db 40
-```
+## Hardware-free test modes
 
-Use Command Prompt for the binary pipe. If `rtl_sdr.exe` is outside PATH, quote its full path or run from the receiver tools directory and quote the script's full path. If the Python launcher fails, substitute the quoted path to your Python executable for `py -3.13`. For a standalone copy of the script, supply `--data-dir "C:\path\to\MeteorDetection\Content\Data"` or the equivalent directory on your computer.
-
-The sample frequency and gain reproduce historical *declared* settings. Verify local reception conditions before selecting an observing channel. The receiver flags control the tuner. Python's frequency and gain options record operator-supplied metadata. Set both sides consistently. Use the fixed sample rate shown above. Adjust the power trigger with `--threshold-db` (default 1.0).
-
-On Windows, **M**, **E** and **Q** also work during live capture, including calibration and pauses in the receiver stream. On other platforms use a second terminal with `--test-once` or run `--demo` and press Enter after each command. Use one writer per output file at a time.
-
-## Measure sensitivity during an observing run
-
-For a more sensitive trial, choose a new output directory and hold the antenna and gain fixed. The following example lowers the trigger margin from 1.0 to 0.7 dB. It also records the power of every monitored block and saves short raw clips for later review. Both extra recordings are optional.
+Run the FM pipeline on a built-in synthetic burst (requires `numpy` and `scipy`):
 
 ```bat
-rtl_sdr -f 90.1M -s 240000 -g 40 - | py -3.13 Detector\meteor_detector.py --frequency-mhz 90.1 --gain-db 40 --threshold-db 0.7 --log-blocks --save-iq --data-dir "%USERPROFILE%\Documents\MeteorObservations\90.1MHz-trial"
+py Detector\meteor_detector_fm.py --demo --no-emoji
 ```
 
-On Windows, use **-** to lower the threshold by 0.1 dB (more sensitive) and **+** or **=** to raise it by 0.1 dB. No Enter key is needed. The minimum for keyboard adjustments is 0.1 dB. A change waits for any active event to finish, closes the current reporting window and records the new setting in the observation log. Use **Q** to finish the run and save the last partial summary.
-
-Watch a few full summaries before adjusting. For example, a maximum rise of +0.56 dB at a 0.7 dB threshold gives a best margin of −0.14 dB. No block crossed the trigger. When many bursts are already crossing the threshold, check the rejection counts before lowering it. Repeated recalibrations or a flood of candidates warrant a higher threshold and a check for interference. A lower threshold also admits more noise. Keep the setting fixed during any interval used to compare event rates.
-
-### What gets recorded
-
-- `meteor_diagnostics.csv` gets a row for every 879 monitored blocks (about 60 seconds of samples), including quiet intervals. Calibration is excluded. Shorter windows are labeled in `Reason`. The live status every 75 blocks shows session totals, while summary counts apply to one window. Timestamps are UTC. Compare sample duration with clock time to spot gaps.
-- `--log-blocks` writes `meteor_blocks.csv` with each monitored block's timestamp, index, power, floor before the decision, threshold, rise, trigger result and rail percentage. Allow roughly 5–6 MB per hour. Calibration gaps in block numbers are expected.
-- `--save-iq` writes `IQ/Meteor1.cu8`, etc., matched by event ID. Each file is unsigned 8-bit interleaved I,Q at 240,000 pairs/s. The first trigger is 15 blocks (1.024 s) into the file. Each clip includes another 15 blocks after the last high block. Up to 250 accepted events per run are saved (at most 615 MB total per run). When the limit is reached or a clip cannot be saved, CSV logging continues. Existing clips are never overwritten.
-- Test markers stay separate. They do not pass through signal processing or produce raw clips.
-
-| Summary field | Interpretation |
-| --- | --- |
-| MaxRise_dB | Largest block power minus that block's pre-update floor, in dB. |
-| MaxMargin_dB | Maximum rise minus the trigger setting. The detector uses a strict greater-than comparison before rounding. |
-| AboveBlocks / Crossings | Blocks over the threshold / transitions from below or equal to above. Several crossings can belong to one event. |
-| Candidates / TooShort / TooLong | Event decisions made during this window. An event crossing the window boundary is counted when it closes. |
-| RailPercent | Percentage of individual I or Q bytes equal to 0 or 255. Frequent hits may indicate clipping. Zero hits cannot rule out RF overload. |
-| State / Reason | Detector state at the end of the window and why it closed. |
-
-## Interpreting the CSV files
-
-- `meteor_data.csv` contains candidate records named `Meteor1`, `Meteor2` and so on. Skip lines beginning with `#` when reading event rows. Those lines document session settings, calibration, threshold changes, input interruptions and shutdown.
-- `meteor_test.csv` contains synthetic records named `Test1`, `Test2` and so on. Generating a test marker leaves the detector state and observation file untouched.
-- Both files have a six-column header. If a file has an incompatible header, archive the file or select another output directory before starting.
-
-| Column | Meaning in v7 |
-| --- | --- |
-| RowName | Sequential identifier within that file. |
-| Timestamp | UTC computer time when the first above-threshold block finished arriving, or the test trigger time. Receiver buffering can delay it. |
-| Duration_Blocks | Inclusive span from first to last above-threshold block, including short internal gaps. One block spans about 68.27 ms. |
-| PeakPower_dB | Highest block statistic in the event, in relative digital power units. |
-| Delta_dB | Peak minus the trigger level, where trigger level = noise floor + configured margin. |
-| NoiseFloor_dB | Estimated background block power at event onset. |
-
-**Historical data.** The v6 detector recorded local computer time when the event closed, without a time-zone offset. Its duration was the difference between endpoint indices. The v7 duration includes both endpoints. Keep that distinction when comparing old logs with a new session.
-
-## Detection method and limits
-
-Each block contains 16,384 unsigned 8-bit I/Q pairs. The detector centers and scales each channel, computes I² + Q², takes the 95th percentile, and converts it to decibels. The initial baseline is the median of 100 blocks (about 6.83 s). While idle, the detector tracks the baseline with an exponential moving average (weight 0.005).
-
-A block above threshold starts an event. The baseline freezes until 30 consecutive quiet blocks have passed (about 2.05 s). Only spans of 2–45 blocks are logged. The post-event wait adds latency. At shutdown, partial events are discarded. In v7.1, tracking for 10 seconds without closing causes one overlength rejection and a fresh 100-block calibration. If no complete input block arrives for five seconds, the detector warns once. On resumption it discards any incomplete event and recalibrates to avoid joining separate observations across the gap. It cannot restart a stopped receiver.
-
-This is a broadband burst detector. Other sources can trigger it, and the duration filter can reject genuine echoes. Treat each entry as an unverified candidate. The CSV alone cannot establish a meteor's direction, altitude or mass.
-
-## Verify the detector offline
+Or run the standard-library broadband test script:
 
 ```bat
-py -3.13 -m unittest discover -s Detector -v
+py Detector\meteor_detector.py --demo
+py Detector\meteor_detector.py --test-once --no-emoji
 ```
 
-The tests use temporary files, generated I/Q samples and simulated keypresses. They cover duration bounds, interrupted events, threshold changes, quiet windows, recalibration, clip contents and limits, resuming an older file, test isolation and console controls.
+## Optional ATSC DTV scripts and historical broadband detectors
+
+- `scan_dtv_pilots.py` / `run_dtv_scan.cmd` and `meteor_detector_fft.py` / `run_dtv_detector.cmd` implement an earlier narrowband Low-VHF ATSC 1.0 TV pilot detector (channels 2–6, 4 kS/s baseband). These are included for reproducibility and comparison.
+- `meteor_detector.py` implements the v7.1 broadband `240 kS/s` (`68.27 ms`/block) detector used during initial `90.1 MHz` tests.
+- `Detector\legacy\` preserves versions 2 through 6 for historical reference.
+
+## Verify offline
+
+```bat
+py -m unittest discover -s Detector -v
+```
+
+The test suite exercises synthetic I/Q streams, broadband and adjacent-channel interference rejection, `StationOn` suppression, PLL-unlocked chunk exclusion, real-time CPU budget, CSV formatting, default Unreal output path wiring, and CLI controls using temporary directories.

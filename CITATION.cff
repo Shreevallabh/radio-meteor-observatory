@@ -1,14 +1,30 @@
 cff-version: 1.2.0
-message: "Please cite the software release and the dataset used in your analysis."
+message: "Please cite both the software release and the accompanying observational dataset if you use this work."
 title: "Radio Meteor Observatory"
 type: software
+version: "1.0.0"
+date-released: "2026-12-25"
+license: MIT
+repository-code: "https://github.com/Shreevallabh/MeteorDetection"
 authors:
   - family-names: Kulkarni
     given-names: Shreevallabh Sunil
     orcid: "https://orcid.org/0009-0004-6252-5862"
-abstract: "Single-station radio burst detection and interactive visualization of meteor-scatter candidates in Unreal Engine."
+abstract: "Single-station RTL-SDR radio burst detector and interactive Unreal Engine desktop/OpenXR visualization for exploring meteor-scatter candidates."
 keywords:
   - radio astronomy
   - meteor scatter
   - software-defined radio
   - virtual reality
+  - citizen science
+references:
+  - type: dataset
+    title: "Radio Observations of Meteor-Scatter Candidates and Radio Frequency Interference During the 2026 Geminids Meteor Shower Using a Low-Cost Indoor RTL-SDR Receiver"
+    authors:
+      - family-names: Kulkarni
+        given-names: Shreevallabh Sunil
+        orcid: "https://orcid.org/0009-0004-6252-5862"
+    doi: "10.5281/zenodo.25618005"
+    url: "https://doi.org/10.5281/zenodo.25618005"
+    version: "1.0.0"
+    year: 2026

@@ -1,58 +1,81 @@
 # Radio Meteor Observatory
 
-A desktop and OpenXR exhibit built in Unreal Engine 5.8. An RTL-SDR receiver supplies radio samples to a Python detector. When the detector logs a short burst, Unreal draws a trail and shows the signal measurements that produced it.
+A desktop and OpenXR exhibit built in Unreal Engine 5.8 paired with Python RTL-SDR signal detectors. When the detector logs a brief narrowband radio burst on an empty commercial FM broadcast channel, Unreal renders an illustrative meteor trail and displays the underlying signal measurements.
 
 ![A recorded Geminids 2026 candidate above the observatory horizon](Documentation/Observatory.png)
 
-**What does the station measure?** A meteor entering the upper atmosphere leaves an ionized trail that can briefly reflect a distant commercial FM broadcast toward a local receiver. This station measures in-band radio power changes above the background floor while subtracting broadband interference. Interference and aircraft scatter can also trigger the detector, so recorded triggers should be treated as candidates unless verified by signal structure and multi-night controls. The sky, stars and flight paths in Unreal are illustrative.
+**Accompanying dataset:** The full observational logs, frequency surveys, diagnostic figures, and raw I/Q recordings from the December 2026 Geminids campaign are published on Zenodo under CC BY 4.0: [`10.5281/zenodo.25618005`](https://doi.org/10.5281/zenodo.25618005).
 
-## Try the Geminids 2026 replay
+**What the station measures:** A meteor entering the upper atmosphere leaves an ionized trail that can briefly reflect a distant commercial FM broadcast toward a local receiver. The detector monitors in-band power rises above a slowly adapting baseline while subtracting broadband interference measured in inter-channel guard gaps. Local appliances, nearby transmitters, and aircraft scatter can also trigger the detector, so logged events should be treated as meteor-scatter candidates unless supported by signal structure and post-peak comparison observations. Sky appearance, stars, and flight paths in Unreal are illustrative.
 
-1. On Windows, install Unreal Engine 5.8 and Visual Studio 2022 with Game development with C++, the MSVC toolchain and a Windows SDK.
-2. Open `MeteorDetection.uproject`. Build the project modules if prompted. For an IDE build, regenerate the project files for your checkout and build **MeteorDetectionEditor / Development / Win64**.
-3. Play the default **L_Observatory** level. Use **VR Preview** with an active OpenXR headset or the regular desktop viewport. Click the game viewport for keyboard focus.
-4. Press **R** to replay the 14 curated candidates recorded during the December 13–15, 2026 Geminids peak on `107.5 MHz` (`Content/Data/geminids_2026_replay.csv`). Each entry appears 3.5 seconds after the previous one. Press **R** again to return to live monitoring, or **H** to hide and restore the instrument panel.
+## Configure for your own station
 
-The replay runs entirely in Unreal. It uses a fixed exhibit cadence and displays the recorded UTC timestamp of each candidate. Desktop viewers can look around with the mouse. In VR, the readout stays in place as you look around. Hide and restore it to place it in front of you again.
+No machine-specific paths are hardcoded in this repository. Before running live captures, check these setup steps:
 
-## Send a test meteor
+1. **Unreal Engine (Windows):** Install Unreal Engine 5.8 and Visual Studio 2022 with *Game development with C++*, the MSVC toolchain, and a Windows SDK. Open `MeteorDetection.uproject` and let Unreal build `MeteorDetectionEditor` (or generate project files and build **MeteorDetectionEditor / Development / Win64**).
+2. **Python dependencies:** Install Python 3.10 or newer, then install `numpy` and `scipy`:
+   ```bat
+   py -m pip install -r Detector\requirements.txt
+   ```
+   If your Python executable is not reachable via `py` or `python` on `PATH`, uncomment `set "PY_EXE=C:\path\to\python.exe"` at the top of the `.cmd` launchers in `Detector\`.
+3. **RTL-SDR tools (live hardware only):** Install the `rtl-sdr` command-line utilities and make `rtl_sdr.exe` available using **one** of these options:
+   - Add the folder containing `rtl_sdr.exe` to your Windows `PATH`, **or**
+   - Set the environment variable `RTL_SDR_EXE` (for example `C:\path\to\rtl-sdr\rtl_sdr.exe`), **or**
+   - Uncomment `set "RTL_SDR_EXE=C:\path\to\rtl-sdr\rtl_sdr.exe"` inside `Detector\run_fm_scan.cmd` / `Detector\run_fm_detector.cmd`, **or**
+   - Pass `--rtl-sdr-exe "C:\path\to\rtl-sdr\rtl_sdr.exe"` directly to the Python script.
+4. **Pick a quiet local FM channel:** Broadcast occupancy depends on where you live. Do not assume `107.5 MHz` is empty at your location. Run the FM band survey first and pick a top-ranked channel with `Rail% = 0.00` and low 19 kHz pilot SNR:
+   ```bat
+   Detector\run_fm_scan.cmd
+   ```
+5. **Output folder (optional override):** By default, both the detector and Unreal Engine use `Content\Data\` inside this repository (`meteor_data.csv` and `meteor_test.csv`). Live session folders under `Content\Data\` (`FM_*`, `FM_Band_Scan_*`, `DTV_*`) are ignored by Git. To store observations on another drive, set `METEOR_DATA_DIR` (or pass `--data-dir`) and launch Unreal with `-MeteorDataDir="C:\path\to\observations"`.
 
-Start **L_Observatory** in live monitor mode, open **Command Prompt** in the project root, and run the demonstration script (no SDR hardware required):
+## Try the Geminids 2026 replay (no SDR required)
+
+1. Open `MeteorDetection.uproject` and play the default **L_Observatory** level (desktop viewport or **VR Preview** with an active OpenXR headset). Click the game viewport for keyboard focus.
+2. Press **R** to replay the 14 curated candidate records (13 distinct episodes: 6 high-priority Tier-1 and 7 additional Tier-2) collected on `107.5 MHz` during December 13–15, 2026 (`Content/Data/geminids_2026_replay.csv`).
+3. Each entry appears 3.5 seconds after the previous one. Press **R** again to return to live monitoring, or **H** to hide and restore the readout panel.
+
+Desktop viewers can look around with the mouse. In VR, the readout stays anchored lower-front while you look around; hide and restore it to re-center it in front of you.
+
+## Send a test meteor (no SDR required)
+
+Start **L_Observatory** in live monitor mode, open **Command Prompt** in the repository root, and run either detector in demo mode:
+
+```bat
+py Detector\meteor_detector_fm.py --demo
+```
+
+Or use the standard-library broadband test script (does not require NumPy, SciPy, or an SDR):
 
 ```bat
 py Detector\meteor_detector.py --demo
 ```
 
-Focus the detector console and press **M**. The readout should say **TEST / SYNTHETIC MARKER**. Press **M** again to cycle through different intensities and lengths. **E** toggles console icons, and **Q** quits. To inject one test marker and exit immediately:
+Focus the detector console and press **M** to write a synthetic marker to `Content\Data\meteor_test.csv`. The Unreal readout switches to **TEST / SYNTHETIC MARKER** without affecting the candidate log or count. Press **E** to toggle console icons and **Q** to quit. For a single automated marker without keyboard input:
 
 ```bat
 py Detector\meteor_detector.py --test-once --no-emoji
 ```
 
-When running the live `107.5 MHz` FM detector, you can also press **M** directly inside that console to write a `Test_*` marker into `Content/Data/meteor_test.csv`. Synthetic markers stay out of the candidate log and count. Start Unreal before testing so the file follower starts at the end of existing logs.
-
 ## Observe live with an RTL-SDR
 
-Install NumPy, make `rtl_sdr.exe` available on `PATH` (or in your working directory), and scan the FM band to find your quietest local empty channel with zero ADC saturation:
-
-```bat
-py -m pip install -r Detector\requirements.txt
-Detector\run_fm_scan.cmd
-```
-
-Launch the narrowband FM forward-scatter detector on your selected target channel (e.g., `107.5 MHz`, `36 dB` gain, `1.0 dB` net-rise threshold):
+After finding a quiet channel with `Detector\run_fm_scan.cmd`, launch the FM detector with your chosen frequency, tuner gain, and net-rise threshold:
 
 ```bat
 Detector\run_fm_detector.cmd 107.5 36 1.0
 ```
 
-Live detections write to `Content/Data/meteor_data.csv`, raw `256 kS/s` I/Q clips are saved per event under the dated session folder, and Unreal automatically displays new arrivals whenever it is in live monitor mode (or resumes live updates after replay ends). Check the detector console for receiver activity and `StationOn` suppression status.
+Live detections append directly to `Content\Data\meteor_data.csv` and display automatically in Unreal when it is in live monitor mode. Per-event `256 kS/s` I/Q clips and detailed diagnostic logs are saved inside a timestamped `Content\Data\FM_<MHz>_<timestamp>\` session folder. Watch the console for `StationOn` suppression notices and verify `rail=0.000%` (reduce gain if ADC clipping appears).
 
 ## Explore the project
 
-- [Detector guide](Detector/README.md) covers the signal processing, command-line controls, timestamp conventions, and unit tests.
-- [Observatory guide](Documentation/Observatory.md) explains the visualization, CSV reader schema, shader assets, and troubleshooting.
-- [Curated Geminids 2026 replay archive](Content/Data/geminids_2026_replay.csv) contains the 14 Tier-1 and Tier-2 FM forward-scatter candidates replayed by `AMeteorSpawner`.
-- [Archived August 2026 observations](Content/Data/meteor_data_backup/) preserve early `90.1 MHz` broadband logs for historical comparison.
-- [Historical detectors](Detector/legacy/) preserve versions 2 through 6 for method comparisons.
-- [Citation metadata](CITATION.cff) identifies the software's author. For reproducibility, include the exact commit or release and the observation file used in your work.
+- [Detector guide](Detector/README.md) documents the narrowband FM pipeline, CLI flags, output schema, optional ATSC DTV pilot scripts, legacy versions, and unit tests.
+- [Observatory guide](Documentation/Observatory.md) explains the Unreal visualization, CSV follower, custom HLSL shaders, and troubleshooting.
+- [Curated Geminids 2026 replay archive](Content/Data/geminids_2026_replay.csv) contains the 14 Tier-1 and Tier-2 candidate rows replayed by `AMeteorSpawner`.
+- [Archived August 2026 logs](Content/Data/meteor_data_backup/) preserve early `90.1 MHz` broadband observations for historical comparison.
+- [Historical detectors](Detector/legacy/) preserve versions 2 through 6 for reproducibility.
+- [Citation metadata](CITATION.cff) lists software and dataset citation details.
+
+## License
+
+Released under the [MIT License](LICENSE).
