@@ -122,7 +122,6 @@ void AMeteorSpawner::PositionPanel()
     {
         FRotator Bearing = Camera->GetCameraRotation();
         Bearing.Roll = 0;
-        Bearing.Yaw -= 18.0f;
         Bearing.Pitch = -14.0f;
         const FVector Position = Camera->GetCameraLocation() + Bearing.Vector() * 200;
         Panel->SetWorldLocationAndRotation(Position, (-Bearing.Vector()).Rotation());
@@ -135,21 +134,16 @@ void AMeteorSpawner::PositionPanel()
     GetFrustumTangents(Player, Camera, TanHalfH, TanHalfV);
     const FRotationMatrix CamBasis(Camera->GetCameraRotation());
     const FVector CamForward = CamBasis.GetUnitAxis(EAxis::X);
-    const FVector CamRight = CamBasis.GetUnitAxis(EAxis::Y);
     const FVector CamUp = CamBasis.GetUnitAxis(EAxis::Z);
 
     const float Dist = 200.0f;
-    const float HalfW = Dist * TanHalfH;
     const float HalfH = Dist * TanHalfV;
     const FVector2D PanelSize = Panel->GetDrawSize() * Panel->GetComponentScale().Y;
-    const float MarginX = HalfW * 0.06f;
     const float MarginY = HalfH * 0.08f;
-    const float OffsetRight = FMath::Min(-HalfW + MarginX + PanelSize.X * 0.5f, 0.0f);
     const float OffsetUp = -HalfH + MarginY + PanelSize.Y * 0.5f;
 
     const FVector Position = Camera->GetCameraLocation()
         + CamForward * Dist
-        + CamRight * OffsetRight
         + CamUp * OffsetUp;
     Panel->SetWorldLocationAndRotation(Position, (-CamForward).Rotation());
     bPanelPlaced = true;
