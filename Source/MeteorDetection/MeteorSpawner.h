@@ -34,13 +34,6 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
 
-    // Retain the serialized references in the two original prototype maps.
-    UPROPERTY(EditAnywhere, Category = "Legacy")
-    TSubclassOf<AActor> SphereBlueprint;
-
-    UPROPERTY(EditAnywhere, Category = "Legacy")
-    TSubclassOf<AActor> CubeBlueprint;
-
 private:
     friend class FObservatoryReplayTest;
     void PollFeeds();

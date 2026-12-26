@@ -1,4 +1,1 @@
 RowName,Timestamp,Duration_Blocks,PeakPower_dB,Delta_dB,NoiseFloor_dB
-# --- SESSION START | Time: 2026-08-12 22:24:32 | Freq: 90.1 MHz | Gain: 40.0 dB | Thresh: 1.0dB ---
-# --- CALIBRATION COMPLETE | Baseline Noise Floor: -7.29dB ---
-Meteor1,2026-08-12 22:26:46,19,-6.44,0.37,-7.81

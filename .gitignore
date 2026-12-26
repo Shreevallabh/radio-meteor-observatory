@@ -35,6 +35,7 @@
 *.xcodeproj
 *.xcworkspace
 *.sln
+*.slnx
 *.suo
 *.opensdf
 *.sdf
@@ -82,3 +83,6 @@ Detector/legacy/meteor_data_v*.csv
 Content/Data/meteor_diagnostics.csv
 Content/Data/meteor_blocks.csv
 Content/Data/IQ/*.cu8
+Content/Data/FM_*/
+Content/Data/FM_Band_Scan_*/
+Content/Data/DTV_*/

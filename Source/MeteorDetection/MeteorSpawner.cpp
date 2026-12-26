@@ -258,16 +258,6 @@ void AMeteorSpawner::DisplayEvent(const FMeteorEvent& Event, bool bTest)
     const float Strength = FMath::Clamp(0.75f + 0.45f * FMath::Sqrt(Event.MarginDb), 0.75f, 2.0f);
     const float EchoSeconds = Event.ReportedSeconds();
 
-    if (SphereBlueprint)
-    {
-        // Existing template maps still use their original moving Niagara actor.
-        const FTransform Spawn(Path.Rotation(), Center, FVector(Strength));
-        if (AActor* Meteor = GetWorld()->SpawnActor<AActor>(SphereBlueprint, Spawn))
-        {
-            Meteor->SetLifeSpan(8);
-        }
-        return;
-    }
     if (!TrailMesh || !TrailMaterial)
     {
         return;
