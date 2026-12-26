@@ -1,8 +1,13 @@
 @echo off
 setlocal
-rem Launch Option-A narrowband ATSC pilot FFT meteor detector.
+rem Launch the narrowband ATSC 1.0 TV pilot FFT meteor detector.
 rem Usage: run_dtv_detector.cmd [channel 2|3|4|5|6] [gain_db] [threshold_db]
 rem Defaults: channel=5 (WGBH Boston 76.31 MHz), gain=38, threshold=10.0
+rem
+rem Optional overrides (uncomment and set your own paths if not on PATH):
+rem set "PY_EXE=C:\path\to\python.exe"
+rem set "RTL_SDR_EXE=C:\path\to\rtl-sdr\rtl_sdr.exe"
+rem set "METEOR_DATA_DIR=C:\path\to\observations"
 
 set "CH=%~1"
 if "%CH%"=="" set "CH=5"
@@ -22,17 +27,24 @@ if "%TUNE%"=="" (
     exit /b 1
 )
 
+if not defined PY_EXE (
+    where py >nul 2>nul
+    if not errorlevel 1 (set "PY_EXE=py") else (set "PY_EXE=python")
+)
+if not defined RTL_SDR_EXE set "RTL_SDR_EXE=rtl_sdr.exe"
+
+set "DET_DIR=%~dp0"
 for /f %%I in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss"') do set "STAMP=%%I"
-set "PYTHONEXE=python"
-set "DETECTOR=%~dp0meteor_detector_fft.py"
-set "DATADIR=%USERPROFILE%\MeteorObservations\DTV_Ch%CH%_%STAMP%"
+if defined METEOR_DATA_DIR (
+    set "DATADIR=%METEOR_DATA_DIR%\DTV_Ch%CH%_%STAMP%"
+) else (
+    set "DATADIR=%DET_DIR%..\Content\Data\DTV_Ch%CH%_%STAMP%"
+)
 
 echo Output folder: "%DATADIR%"
-echo Starting rtl_sdr.exe at %TUNE% Hz (Ch %CH%), 1024000 S/s, gain %GAIN% dB, threshold +%THRESH% dB...
+echo Starting %RTL_SDR_EXE% at %TUNE% Hz (Ch %CH%), 1024000 S/s, gain %GAIN% dB, threshold +%THRESH% dB...
 echo.
 
-pushd "C:\path\to\rtl-sdr" || exit /b 1
-rtl_sdr.exe -f %TUNE% -s 1024000 -g %GAIN% - | "%PYTHONEXE%" -B "%DETECTOR%" --channel %CH% --gain-db %GAIN% --threshold-db %THRESH% --save-iq --data-dir "%DATADIR%"
+"%RTL_SDR_EXE%" -f %TUNE% -s 1024000 -g %GAIN% - | "%PY_EXE%" -B "%DET_DIR%meteor_detector_fft.py" --channel %CH% --gain-db %GAIN% --threshold-db %THRESH% --save-iq --data-dir "%DATADIR%"
 set "DET_ERR=%ERRORLEVEL%"
-popd
 exit /b %DET_ERR%

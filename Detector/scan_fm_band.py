@@ -3,7 +3,7 @@
 Captures 10 overlapping 2.048 MS/s chunks (89.0..107.0 MHz, 5 s each by default),
 measures 1 kHz-binned power (+-60 kHz), 19 kHz stereo pilot SNR at 256 kS/s,
 adjacent-channel (+-200 / +-400 kHz) occupancy, and ranks the Top 15 quietest
-empty FM channels for Path-1 meteor scatter monitoring.
+empty FM channels for meteor-scatter monitoring.
 """
 
 from __future__ import annotations
@@ -207,11 +207,12 @@ def _capture_chunk_rtl(
     center_mhz: float,
     gain_db: float,
     seconds: float,
+    rtl_sdr_exe: str = RTL_SDR_EXE,
 ) -> tuple[bytes, bool]:
     n_samples = int(round(seconds * SCAN_SAMPLE_RATE))
     center_hz = int(round(center_mhz * 1_000_000))
     cmd = [
-        RTL_SDR_EXE,
+        rtl_sdr_exe,
         "-f",
         str(center_hz),
         "-s",
@@ -222,7 +223,14 @@ def _capture_chunk_rtl(
         str(n_samples),
         out_path,
     ]
-    res = subprocess.run(cmd, check=False, stderr=subprocess.PIPE, text=True)
+    try:
+        res = subprocess.run(cmd, check=False, stderr=subprocess.PIPE, text=True)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            f"Could not find '{rtl_sdr_exe}'. Add rtl_sdr to PATH, "
+            "set RTL_SDR_EXE (e.g. C:\\path\\to\\rtl-sdr\\rtl_sdr.exe), "
+            "or pass --rtl-sdr-exe."
+        ) from exc
     stderr_txt = res.stderr or ""
     if stderr_txt.strip():
         print(stderr_txt.rstrip(), flush=True)
@@ -269,6 +277,7 @@ def run_scan(
     seconds: float = DEFAULT_SECONDS,
     keep_raw: bool = False,
     preview: bool = False,
+    rtl_sdr_exe: str = RTL_SDR_EXE,
 ) -> dict[str, Any]:
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     tmp_ctx: Optional[tempfile.TemporaryDirectory[str]] = None
@@ -304,7 +313,7 @@ def run_scan(
                 pll_unlocked = False
             else:
                 raw_bytes, pll_unlocked = _capture_chunk_rtl(
-                    raw_path, c_mhz, gain_db, seconds
+                    raw_path, c_mhz, gain_db, seconds, rtl_sdr_exe=rtl_sdr_exe
                 )
                 if pll_unlocked:
                     _log(
@@ -350,8 +359,8 @@ def run_scan(
             f"adj200 {best['adj200_max_db']:.1f} dB)"
         )
         _log(
-            f'  "Detector\\run_fm_detector.cmd" '
-            f"{best['freq_mhz']:.1f} 28"
+            f'  Detector\\run_fm_detector.cmd '
+            f"{best['freq_mhz']:.1f} 36 1.0"
         )
 
         summary = {
@@ -382,6 +391,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         description="Survey all 100 FM channels (88.1-107.9 MHz) for quietest empty scatter channels"
     )
     p.add_argument("--out-root", type=str, default=DEFAULT_DATA_DIR)
+    p.add_argument("--rtl-sdr-exe", type=str, default=RTL_SDR_EXE)
     p.add_argument("--gain-db", type=float, default=DEFAULT_GAIN_DB)
     p.add_argument("--seconds", type=float, default=DEFAULT_SECONDS)
     p.add_argument("--keep-raw", action="store_true")
@@ -397,6 +407,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         seconds=args.seconds,
         keep_raw=args.keep_raw,
         preview=args.preview,
+        rtl_sdr_exe=args.rtl_sdr_exe,
     )
     return 0
 

@@ -247,7 +247,7 @@ class ScannerPreviewTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("Preview mode only", res.stdout)
-        self.assertIn("rtl_sdr.exe", res.stdout)
+        self.assertIn("rtl_sdr", res.stdout.lower())
         self.assertIn("76210000", res.stdout)
 
 

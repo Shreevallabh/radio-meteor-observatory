@@ -1,10 +1,11 @@
-"""Offline DSP, immunity, benchmark, and integration tests for Path-1 FM pipeline."""
+"""Offline DSP, immunity, benchmark, and integration tests for the FM meteor pipeline."""
 
 from __future__ import annotations
 
 import csv
 import math
 import os
+from pathlib import Path
 import tempfile
 import time
 import unittest
@@ -14,6 +15,7 @@ import numpy as np
 from meteor_detector_fm import (
     BLOCK_SIZE_IN,
     CALIBRATION_BLOCKS,
+    DEFAULT_DATA_DIR,
     SAMPLE_RATE_CLIP,
     SAMPLE_RATE_IN,
     TARGET_OFFSET_HZ,
@@ -281,6 +283,12 @@ class TestFMMeteorDetector(unittest.TestCase):
         self.assertIn("104.7", table)
         self.assertNotIn("101.9", table.split("(Excluded")[0])
         self.assertIn("101.0 MHz", table)
+
+    def test_10_default_data_dir_targets_unreal_content_data(self) -> None:
+        if "METEOR_DATA_DIR" in os.environ:
+            self.skipTest("METEOR_DATA_DIR override is active in environment")
+        expected = (Path(__file__).resolve().parent.parent / "Content" / "Data").resolve()
+        self.assertEqual(Path(DEFAULT_DATA_DIR).resolve(), expected)
 
 
 if __name__ == "__main__":

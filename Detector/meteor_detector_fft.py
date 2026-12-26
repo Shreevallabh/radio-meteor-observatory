@@ -1,4 +1,4 @@
-"""Narrowband ATSC 1.0 TV pilot meteor detector (Option A).
+"""Narrowband ATSC 1.0 TV pilot meteor detector.
 
 Captures 1.024 MS/s unsigned 8-bit I/Q from rtl_sdr.exe, digitally shifts and
 two-stage Kaiser-FIR decimates by 256 to 4,000 S/s (+/-2,000 Hz), and monitors

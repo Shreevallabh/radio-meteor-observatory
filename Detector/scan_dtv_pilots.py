@@ -9,6 +9,7 @@ import argparse
 from datetime import datetime
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,9 +26,14 @@ from meteor_detector_fft import (
     TwoStageChannelizer,
 )
 
-RECORDER = Path(r"C:\path\to\rtl-sdr\rtl_sdr.exe")
+# Locate rtl_sdr on PATH by default. Set RTL_SDR_EXE or pass --rtl-sdr-exe to override.
+RECORDER = Path(os.environ.get("RTL_SDR_EXE") or shutil.which("rtl_sdr") or "rtl_sdr")
+
+# Default scan output folder matches Unreal Engine's Content/Data directory.
+# Set METEOR_DATA_DIR or pass --out-root to store scans elsewhere.
 DEFAULT_SCAN_ROOT = Path(
-    r"C:\path\to\your\observations"
+    os.environ.get("METEOR_DATA_DIR")
+    or (Path(__file__).resolve().parent.parent / "Content" / "Data")
 )
 # Prioritized East/SE high-power illuminators for Rochester N-S dipole geometry.
 PRIORITY_WEIGHT = {5: 3.0, 6: 2.5, 3: 2.0, 4: 0.5, 2: 0.5}
@@ -167,11 +173,12 @@ def run_scan(args):
         f"rate={SAMPLE_RATE_IN} S/s | gain={args.gain_db:g} dB"
     )
 
+    recorder = Path(args.rtl_sdr_exe)
     for idx, ch_num in enumerate(args.channels):
         info = ATSC_CHANNELS[ch_num]
         cu8_path = scan_dir / f"Ch{ch_num}_{info['tune_hz']}_{SAMPLE_RATE_IN}Sps.cu8"
         cmd = [
-            str(RECORDER),
+            str(recorder),
             "-f", str(info["tune_hz"]),
             "-s", str(SAMPLE_RATE_IN),
             "-g", str(args.gain_db),
@@ -182,8 +189,9 @@ def run_scan(args):
         if args.preview:
             continue
 
+        run_cwd = recorder.parent if (recorder.is_absolute() or recorder.parent != Path(".")) else None
         run = subprocess.run(
-            cmd, cwd=RECORDER.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            cmd, cwd=run_cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, errors="replace", timeout=args.seconds + 60, check=False,
         )
         if run.stdout.strip():
@@ -256,6 +264,7 @@ def main():
     parser.add_argument("--seconds", type=int, default=15, help="capture duration per channel in seconds (default: 15)")
     parser.add_argument("--gain-db", type=float, default=38.0, help="tuner gain in dB (default: 38.0)")
     parser.add_argument("--out-root", type=Path, default=DEFAULT_SCAN_ROOT, help="parent directory for scan folder")
+    parser.add_argument("--rtl-sdr-exe", type=Path, default=RECORDER, help="path to rtl_sdr executable (default: RTL_SDR_EXE env var or PATH)")
     parser.add_argument("--keep-raw", action="store_true", help="keep full 1.024 MS/s .cu8 files after channelizing")
     parser.add_argument("--preview", action="store_true", help="print commands without touching SDR or disk")
     args = parser.parse_args()

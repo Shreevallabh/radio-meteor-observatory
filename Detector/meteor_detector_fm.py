@@ -1,9 +1,8 @@
 """Empty-FM meteor scatter detector using 1.024 MS/s Welch PSD and 256 kS/s IQ clips.
 
-Standalone Path-1 detector tailored for high-power commercial FM broadcast
-forward-scatter on an empty 200 kHz channel (with adjacent-channel tracking,
-inter-channel guard-gap broadband RFI subtraction, 19 kHz stereo pilot check,
-and Unreal Engine 6-column CSV output).
+Monitors an empty 200 kHz commercial FM broadcast channel for brief forward-scatter
+bursts, using inter-channel guard bands to reject broadband interference, adjacent-
+channel tracking, a 19 kHz stereo pilot check, and Unreal Engine 6-column CSV output.
 """
 
 from __future__ import annotations
@@ -16,6 +15,7 @@ from datetime import datetime, timezone
 import math
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -54,11 +54,12 @@ MIN_CONSECUTIVE_HIGH = 2        # >= 128 ms peak core
 MAX_METEOR_BLOCKS = 156         # <= ~10 s meteor ceiling
 MAX_TRACKING_BLOCKS = 468       # ~30 s runaway -> recalibrate
 REPORT_BLOCKS = 938             # ~60 s status heartbeat
-CLIP_PAD = 15                   # ~0.96 s pre/post padding in 256 kS/s clips
+CLIP_PAD = 15                   # 15 pre-event context blocks (~0.96 s); post-event tail is QUIET_BLOCKS (6 blocks / 384 ms)
 CLIP_LIMIT = 300
 DEFAULT_THRESHOLD_DB = 1.0
-DEFAULT_TARGET_MHZ = 91.9
-DEFAULT_GAIN_DB = 28.0
+# Run scan_fm_band.py first to pick a quiet empty FM channel for your location.
+DEFAULT_TARGET_MHZ = 107.5
+DEFAULT_GAIN_DB = 36.0
 STATION_ON_PILOT_DB = 15.0
 
 TARGET_HALF_BW_HZ = 25_000.0
@@ -76,11 +77,18 @@ ADJ_HALF_BW_HZ = 60_000.0
 GUARD_REL_OFFSETS_HZ = (-500_000.0, -300_000.0, 100_000.0, 300_000.0)
 GUARD_HALF_BW_HZ = 10_000.0
 
-RTL_SDR_EXE = r"C:\path\to\rtl-sdr\rtl_sdr.exe"
-DEFAULT_DATA_DIR = (
-    r"C:\path\to\your\observations"
-    r"\Geminids2026"
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# Default output folder matches Unreal Engine's AMeteorSpawner watch directory.
+# To save observations elsewhere, set METEOR_DATA_DIR or pass --data-dir.
+DEFAULT_DATA_DIR = os.environ.get(
+    "METEOR_DATA_DIR",
+    os.path.join(REPO_ROOT, "Content", "Data"),
 )
+
+# Locate rtl_sdr on PATH by default. If rtl_sdr.exe lives in a custom folder,
+# set RTL_SDR_EXE (e.g. C:\path\to\rtl-sdr\rtl_sdr.exe) or pass --rtl-sdr-exe.
+RTL_SDR_EXE = os.environ.get("RTL_SDR_EXE") or shutil.which("rtl_sdr") or "rtl_sdr"
 
 UNREAL_HEADER = [
     "RowName",
@@ -852,6 +860,7 @@ class LiveFMSession:
         gain_db: float = DEFAULT_GAIN_DB,
         threshold_db: float = DEFAULT_THRESHOLD_DB,
         data_dir: str = DEFAULT_DATA_DIR,
+        rtl_sdr_exe: str = RTL_SDR_EXE,
         save_iq: bool = True,
         use_emoji: bool = True,
         demo: bool = False,
@@ -869,6 +878,7 @@ class LiveFMSession:
         self.threshold_db = float(threshold_db)
         self.bw_khz = float(bw_khz)
         self.data_dir = data_dir
+        self.rtl_sdr_exe = rtl_sdr_exe
         self.save_iq = save_iq
         self.demo = demo
         self.test_once = test_once
@@ -952,7 +962,7 @@ class LiveFMSession:
     def _spawn_rtl(self) -> subprocess.Popen[bytes]:
         tune_hz = int(round(self.tune_mhz * 1_000_000))
         cmd = [
-            RTL_SDR_EXE,
+            self.rtl_sdr_exe,
             "-f",
             str(tune_hz),
             "-s",
@@ -961,12 +971,19 @@ class LiveFMSession:
             f"{self.gain_db:.1f}",
             "-",
         ]
-        return subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            bufsize=BLOCK_SIZE_IN * 2 * 4,
-        )
+        try:
+            return subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=BLOCK_SIZE_IN * 2 * 4,
+            )
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(
+                f"Could not find '{self.rtl_sdr_exe}'. Add rtl_sdr to PATH, "
+                "set RTL_SDR_EXE (e.g. C:\\path\\to\\rtl-sdr\\rtl_sdr.exe), "
+                "or pass --rtl-sdr-exe."
+            ) from exc
 
     def _reader_thread(
         self,
@@ -1244,6 +1261,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--threshold-db", type=float, default=DEFAULT_THRESHOLD_DB)
     p.add_argument("--bw-khz", type=float, default=TARGET_HALF_BW_HZ / 1000.0)
     p.add_argument("--data-dir", type=str, default=DEFAULT_DATA_DIR)
+    p.add_argument("--rtl-sdr-exe", type=str, default=RTL_SDR_EXE)
     p.add_argument("--no-save-iq", action="store_true")
     p.add_argument("--no-emoji", action="store_true")
     p.add_argument("--demo", action="store_true")
@@ -1259,6 +1277,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         gain_db=args.gain_db,
         threshold_db=args.threshold_db,
         data_dir=args.data_dir,
+        rtl_sdr_exe=args.rtl_sdr_exe,
         save_iq=not args.no_save_iq,
         use_emoji=not args.no_emoji,
         demo=args.demo,
