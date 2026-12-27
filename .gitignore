@@ -78,10 +78,15 @@ DerivedDataCache/*
 __pycache__/
 *.py[cod]
 .venv/
+Content/Data/meteor_data.csv
 Content/Data/meteor_test.csv
 Detector/legacy/meteor_data_v*.csv
 Content/Data/meteor_diagnostics.csv
 Content/Data/meteor_blocks.csv
+Content/Data/meteor_events_fft.csv
+Content/Data/meteor_diagnostics_fft.csv
+Content/Data/IQ/
+Content/Data/IQ_4k/
 Content/Data/IQ/*.cu8
 Content/Data/FM_*/
 Content/Data/FM_Band_Scan_*/

@@ -3,7 +3,7 @@ message: "Please cite both the software release and the accompanying observation
 title: "Radio Meteor Observatory"
 type: software
 version: "1.0.0"
-date-released: "2026-12-25"
+date-released: "2026-12-26"
 license: MIT
 repository-code: "https://github.com/Shreevallabh/MeteorDetection"
 authors:
@@ -18,7 +18,7 @@ keywords:
   - virtual reality
   - citizen science
 references:
-  - type: dataset
+  - type: data
     title: "Radio Observations of Meteor-Scatter Candidates and Radio Frequency Interference During the 2026 Geminids Meteor Shower Using a Low-Cost Indoor RTL-SDR Receiver"
     authors:
       - family-names: Kulkarni
