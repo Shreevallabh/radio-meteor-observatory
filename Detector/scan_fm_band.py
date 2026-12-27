@@ -124,7 +124,13 @@ def analyze_chunk_cu8(
 
 def rank_fm_channels(all_channels: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Annotate +-200/+-400 kHz neighbor powers and sort quietest empty FM candidates."""
-    by_freq = {round(ch["freq_mhz"], 1): ch for ch in all_channels}
+    # Exclude PLL-unlocked chunks from neighbor lookups so invalid captures
+    # cannot contaminate adjacent-channel metrics on valid channels.
+    by_freq = {
+        round(ch["freq_mhz"], 1): ch
+        for ch in all_channels
+        if not ch.get("pll_unlocked", False)
+    }
     ranked: list[dict[str, Any]] = []
 
     for ch in all_channels:
@@ -245,7 +251,6 @@ def _capture_chunk_rtl(
 
 def format_top_table(ranked: list[dict[str, Any]], top_n: int = 15) -> str:
     locked = [r for r in ranked if not r.get("pll_unlocked", False)]
-    rows_to_show = locked if locked else ranked
     excluded_chunks = sorted(
         {
             r["chunk_center_mhz"]
@@ -253,11 +258,21 @@ def format_top_table(ranked: list[dict[str, Any]], top_n: int = 15) -> str:
             if r.get("pll_unlocked", False) and "chunk_center_mhz" in r
         }
     )
+    if not locked:
+        lines = [
+            "=== FM BAND EMPTY-CHANNEL SURVEY ===",
+            "No valid recommendation: R82XX PLL failed to lock on all scanned chunks.",
+        ]
+        if excluded_chunks:
+            chunks_str = ", ".join(f"{c:.1f} MHz" for c in excluded_chunks)
+            lines.append(f"(Excluded PLL-unlocked chunk(s): {chunks_str})")
+        return "\n".join(lines)
+
     lines = [
         "=== FM BAND EMPTY-CHANNEL SURVEY (TOP 15) ===",
         "Rank  MHz    ChPwr_dB  Adj200_dB  Adj400_dB  19kPilot_dB  Rail%   TuneMHz",
     ]
-    for r in rows_to_show[:top_n]:
+    for r in locked[:top_n]:
         lines.append(
             f"{r['rank']:>4d}  {r['freq_mhz']:5.1f}  {r['ch_pwr_db']:>8.2f}  "
             f"{r['adj200_max_db']:>9.2f}  {r['adj400_max_db']:>9.2f}  "
@@ -352,16 +367,24 @@ def run_scan(
             )
 
         locked_ranked = [r for r in ranked if not r.get("pll_unlocked", False)]
-        best = locked_ranked[0] if locked_ranked else ranked[0]
-        _log(
-            f"\nRecommended detector target: {best['freq_mhz']:.1f} MHz "
-            f"(tune {best['tune_mhz']:.2f} MHz, 19kHz pilot {best['pilot_19k_db']:.1f} dB, "
-            f"adj200 {best['adj200_max_db']:.1f} dB)"
-        )
-        _log(
-            f'  Detector\\run_fm_detector.cmd '
-            f"{best['freq_mhz']:.1f} 36 1.0"
-        )
+        if locked_ranked:
+            best = locked_ranked[0]
+            recommended_mhz: Optional[float] = best["freq_mhz"]
+            _log(
+                f"\nRecommended detector target: {best['freq_mhz']:.1f} MHz "
+                f"(tune {best['tune_mhz']:.2f} MHz, 19kHz pilot {best['pilot_19k_db']:.1f} dB, "
+                f"adj200 {best['adj200_max_db']:.1f} dB)"
+            )
+            _log(
+                f'  Detector\\run_fm_detector.cmd '
+                f"{best['freq_mhz']:.1f} 36 1.0"
+            )
+        else:
+            recommended_mhz = None
+            _log(
+                "\n[WARN] No reliable FM channel recommendation: "
+                "all scanned chunks reported R82XX PLL unlock."
+            )
 
         summary = {
             "mode": mode,
@@ -369,6 +392,7 @@ def run_scan(
             "gain_db": gain_db,
             "seconds_per_chunk": seconds,
             "sample_rate": SCAN_SAMPLE_RATE,
+            "recommended_mhz": recommended_mhz,
             "chunk_rails": chunk_rails,
             "ranked_channels": ranked,
         }

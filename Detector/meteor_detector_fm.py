@@ -310,9 +310,22 @@ def utc_stamp(ts: Optional[float] = None) -> str:
 
 
 def open_csv(path: str, header: list[str], comment_lines: Optional[list[str]] = None) -> Any:
-    """Open CSV file, writing header only when empty/new, and append optional comments."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    """Open CSV file, validating existing header, ensuring newline, and appending comments."""
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     need_header = (not os.path.exists(path)) or (os.path.getsize(path) == 0)
+    if not need_header:
+        with open(path, "r", newline="", encoding="utf-8-sig") as existing:
+            first_row = next(csv.reader(existing), None)
+            if first_row != header:
+                raise ValueError(f"Unexpected CSV header in {path}. Choose a new --data-dir.")
+        with open(path, "rb") as existing_bin:
+            existing_bin.seek(-1, os.SEEK_END)
+            needs_newline = existing_bin.read(1) not in (b"\n", b"\r")
+        if needs_newline:
+            with open(path, "ab") as fix_nl:
+                fix_nl.write(b"\n")
     handle = open(path, "a", newline="", encoding="utf-8")
     writer = csv.writer(handle)
     if need_header:
@@ -539,6 +552,9 @@ class FMMeteorDetector:
         self.adj_hi_floor_db = 0.0
 
         self.in_event = False
+        self.event_threshold_db = self.threshold_db
+        self.pending_threshold_db: Optional[float] = None
+        self.last_applied_threshold_db: Optional[float] = None
         self.event_blocks = 0
         self.active_blocks = 0
         self.consec_high = 0
@@ -562,6 +578,41 @@ class FMMeteorDetector:
         self.guard_max_rise_db = -999.0
         self.adj_max_rise_db = -999.0
         self.rail_sum = 0.0
+
+    def request_threshold(self, new_threshold_db: float) -> tuple[bool, float]:
+        """Apply threshold immediately when idle, or defer until active event closes."""
+        clamped = max(0.2, round(float(new_threshold_db), 2))
+        if self.in_event:
+            self.pending_threshold_db = clamped
+            return False, clamped
+        self.threshold_db = clamped
+        self.pending_threshold_db = None
+        return True, clamped
+
+    def _apply_pending_threshold(self) -> Optional[float]:
+        if self.pending_threshold_db is not None:
+            self.threshold_db = self.pending_threshold_db
+            self.pending_threshold_db = None
+            self.last_applied_threshold_db = self.threshold_db
+            return self.threshold_db
+        return None
+
+    def handle_discontinuity(self, clip_recorder: Optional[ClipRecorder256k] = None) -> bool:
+        """Discard any pending event and reset buffers/baseline after a stream gap."""
+        had_event = self.in_event
+        self.in_event = False
+        self.event_blocks = 0
+        self.active_blocks = 0
+        self.consec_high = 0
+        self.max_consec = 0
+        self.quiet_count = 0
+        self.event_start_utc = ""
+        self.channelizer.reset()
+        self._start_recalibration()
+        self._apply_pending_threshold()
+        if clip_recorder is not None:
+            clip_recorder.history.clear()
+        return had_event
 
     def _start_recalibration(self) -> None:
         self.calibrating = True
@@ -662,6 +713,7 @@ class FMMeteorDetector:
         if not self.in_event:
             if triggered:
                 self.in_event = True
+                self.event_threshold_db = self.threshold_db
                 self.event_blocks = 1
                 self.active_blocks = 1
                 self.consec_high = 1
@@ -712,7 +764,7 @@ class FMMeteorDetector:
                     max_consec_blocks=self.max_consec,
                     peak_rise_db=self.peak_rise_db,
                     net_rise_db=self.peak_net_rise_db,
-                    margin_db=self.peak_net_rise_db - self.threshold_db,
+                    margin_db=self.peak_net_rise_db - self.event_threshold_db,
                     peak_power_db=self.peak_power_db,
                     floor_db=self.floor_db,
                     guard_max_rise_db=self.peak_guard_rise_db,
@@ -723,6 +775,7 @@ class FMMeteorDetector:
                     rail_pct=self.event_max_rail,
                 )
                 self._start_recalibration()
+                self._apply_pending_threshold()
                 recal_now = True
             elif self.quiet_count >= QUIET_BLOCKS:
                 dur = max(1, self.event_blocks - self.quiet_count)
@@ -777,7 +830,7 @@ class FMMeteorDetector:
                     max_consec_blocks=self.max_consec,
                     peak_rise_db=self.peak_rise_db,
                     net_rise_db=self.peak_net_rise_db,
-                    margin_db=self.peak_net_rise_db - self.threshold_db,
+                    margin_db=self.peak_net_rise_db - self.event_threshold_db,
                     peak_power_db=self.peak_power_db,
                     floor_db=self.floor_db,
                     guard_max_rise_db=self.peak_guard_rise_db,
@@ -791,6 +844,7 @@ class FMMeteorDetector:
                     post_drop_db=post_drop,
                 )
                 self.in_event = False
+                self._apply_pending_threshold()
 
         metrics = BlockMetrics(
             block_idx=self.block_idx,
@@ -887,40 +941,57 @@ class LiveFMSession:
         self.session_utc = utc_stamp()
         self.first_utc = ""
         self.last_utc = ""
-        self.run_dir = os.path.join(self.data_dir, f"FM_{self.target_mhz:.1f}_{self.session_tag}")
-        os.makedirs(self.run_dir, exist_ok=True)
 
-        self.console = Console(
-            use_emoji=use_emoji,
-            log_path=os.path.join(self.run_dir, "fm_session.log"),
-        )
         self.detector = FMMeteorDetector(
             offset_hz=self.offset_hz,
             threshold_db=self.threshold_db,
             target_half_bw_hz=self.bw_khz * 1000.0,
         )
-        self.clip_recorder = ClipRecorder256k(
-            iq_dir=os.path.join(self.run_dir, "IQ_fm"),
-            save_iq=self.save_iq,
-        )
 
-        # Shared Unreal CSV at data_dir root + per-session copy in run_dir
-        self.unreal_log = UnrealEventLog(
-            os.path.join(self.data_dir, "meteor_data.csv"),
-            prefix=f"Meteor_{self.session_tag}",
-        )
+        # Keep synthetic --demo and --test-once runs strictly out of meteor_data.csv.
+        self.unreal_log: Optional[UnrealEventLog] = None
+        self.events_handle: Optional[Any] = None
+        self.events_writer: Optional[Any] = None
+        self.diag_path: Optional[str] = None
+        self.diag_handle: Optional[Any] = None
+        self.diag_writer: Optional[Any] = None
+        self.clip_recorder: Optional[ClipRecorder256k] = None
+        self.run_dir: Optional[str] = None
+
         self.test_log = UnrealEventLog(
             os.path.join(self.data_dir, "meteor_test.csv"),
             prefix=f"Test_{self.session_tag}",
         )
-        self.events_handle = open_csv(
-            os.path.join(self.run_dir, "meteor_events_fm.csv"),
-            FM_EVENTS_HEADER,
-        )
-        self.events_writer = csv.writer(self.events_handle)
-        self.diag_path = os.path.join(self.run_dir, "meteor_diagnostics_fm.csv")
-        self.diag_handle = open_csv(self.diag_path, FM_DIAG_HEADER)
-        self.diag_writer = csv.writer(self.diag_handle)
+
+        if self.test_once:
+            self.console = Console(use_emoji=use_emoji, log_path=None)
+        else:
+            folder_prefix = "FM_Demo" if self.demo else "FM"
+            self.run_dir = os.path.join(
+                self.data_dir, f"{folder_prefix}_{self.target_mhz:.1f}_{self.session_tag}"
+            )
+            os.makedirs(self.run_dir, exist_ok=True)
+            self.console = Console(
+                use_emoji=use_emoji,
+                log_path=os.path.join(self.run_dir, "fm_session.log"),
+            )
+            self.clip_recorder = ClipRecorder256k(
+                iq_dir=os.path.join(self.run_dir, "IQ_fm"),
+                save_iq=self.save_iq,
+            )
+            if not self.demo:
+                self.unreal_log = UnrealEventLog(
+                    os.path.join(self.data_dir, "meteor_data.csv"),
+                    prefix=f"Meteor_{self.session_tag}",
+                )
+            self.events_handle = open_csv(
+                os.path.join(self.run_dir, "meteor_events_fm.csv"),
+                FM_EVENTS_HEADER,
+            )
+            self.events_writer = csv.writer(self.events_handle)
+            self.diag_path = os.path.join(self.run_dir, "meteor_diagnostics_fm.csv")
+            self.diag_handle = open_csv(self.diag_path, FM_DIAG_HEADER)
+            self.diag_writer = csv.writer(self.diag_handle)
 
         self._stop = False
         self._proc: Optional[subprocess.Popen[bytes]] = None
@@ -929,7 +1000,8 @@ class LiveFMSession:
 
     def _next_event_id(self) -> str:
         self._candidate_seq += 1
-        return f"FM_{self.session_tag}_{self._candidate_seq:04d}"
+        tag = "FM_DEMO" if self.demo else "FM"
+        return f"{tag}_{self.session_tag}_{self._candidate_seq:04d}"
 
     def _handle_key(self, ch: Optional[str]) -> bool:
         if not ch:
@@ -939,11 +1011,27 @@ class LiveFMSession:
             self._stop = True
             return True
         if ch in ("+", "="):
-            self.detector.threshold_db = round(self.detector.threshold_db + 0.1, 2)
-            self.console.log(f"[KEY] Threshold raised to {self.detector.threshold_db:.2f} dB")
+            base = (
+                self.detector.pending_threshold_db
+                if self.detector.pending_threshold_db is not None
+                else self.detector.threshold_db
+            )
+            applied, target = self.detector.request_threshold(base + 0.1)
+            if applied:
+                self.console.log(f"[KEY] Threshold raised to {target:.2f} dB")
+            else:
+                self.console.log(f"[KEY] Threshold {target:.2f} dB queued until current event closes")
         elif ch in ("-", "_"):
-            self.detector.threshold_db = max(0.2, round(self.detector.threshold_db - 0.1, 2))
-            self.console.log(f"[KEY] Threshold lowered to {self.detector.threshold_db:.2f} dB")
+            base = (
+                self.detector.pending_threshold_db
+                if self.detector.pending_threshold_db is not None
+                else self.detector.threshold_db
+            )
+            applied, target = self.detector.request_threshold(base - 0.1)
+            if applied:
+                self.console.log(f"[KEY] Threshold lowered to {target:.2f} dB")
+            else:
+                self.console.log(f"[KEY] Threshold {target:.2f} dB queued until current event closes")
         elif ch in ("e", "E"):
             self.console.use_emoji = not self.console.use_emoji
             self.console.log(f"[KEY] Emoji {'ON' if self.console.use_emoji else 'OFF'}")
@@ -988,10 +1076,11 @@ class LiveFMSession:
     def _reader_thread(
         self,
         stream: Any,
-        q: queue.Queue[Optional[bytes]],
+        q: queue.Queue[Optional[tuple[bytes, str, int]]],
     ) -> None:
         chunk_bytes = BLOCK_SIZE_IN * 2
         buf = bytearray()
+        dropped = 0
         try:
             while not self._stop:
                 data = stream.read(chunk_bytes - len(buf))
@@ -999,10 +1088,12 @@ class LiveFMSession:
                     break
                 buf.extend(data)
                 if len(buf) == chunk_bytes:
+                    arrival_utc = utc_stamp()
                     try:
-                        q.put(bytes(buf), timeout=2.0)
+                        q.put((bytes(buf), arrival_utc, dropped), timeout=2.0)
+                        dropped = 0
                     except queue.Full:
-                        pass
+                        dropped += 1
                     buf.clear()
         finally:
             try:
@@ -1034,49 +1125,68 @@ class LiveFMSession:
         return blocks
 
     def _record_event(self, ev: FMEventRecord, clip_path: Optional[str]) -> None:
-        self.events_writer.writerow(
-            [
-                ev.event_id,
-                ev.category,
-                ev.start_utc,
-                ev.duration_blocks,
-                ev.active_blocks,
-                ev.max_consec_blocks,
-                f"{ev.peak_rise_db:.2f}",
-                f"{ev.net_rise_db:.2f}",
-                f"{ev.margin_db:.2f}",
-                f"{ev.peak_power_db:.2f}",
-                f"{ev.floor_db:.2f}",
-                f"{ev.guard_max_rise_db:.2f}",
-                f"{ev.adj_max_rise_db:.2f}",
-                f"{ev.pilot_pre_db:.2f}",
-                f"{ev.pilot_burst_db:.2f}",
-                f"{ev.pilot_post_db:.2f}",
-                f"{ev.rail_pct:.4f}",
-                f"{ev.core5k_db:.2f}",
-                f"{ev.asym_db:.2f}",
-                f"{ev.post_drop_db:.2f}",
-            ]
-        )
-        self.events_handle.flush()
+        if self.events_writer is not None and self.events_handle is not None:
+            self.events_writer.writerow(
+                [
+                    ev.event_id,
+                    ev.category,
+                    ev.start_utc,
+                    ev.duration_blocks,
+                    ev.active_blocks,
+                    ev.max_consec_blocks,
+                    f"{ev.peak_rise_db:.2f}",
+                    f"{ev.net_rise_db:.2f}",
+                    f"{ev.margin_db:.2f}",
+                    f"{ev.peak_power_db:.2f}",
+                    f"{ev.floor_db:.2f}",
+                    f"{ev.guard_max_rise_db:.2f}",
+                    f"{ev.adj_max_rise_db:.2f}",
+                    f"{ev.pilot_pre_db:.2f}",
+                    f"{ev.pilot_burst_db:.2f}",
+                    f"{ev.pilot_post_db:.2f}",
+                    f"{ev.rail_pct:.4f}",
+                    f"{ev.core5k_db:.2f}",
+                    f"{ev.asym_db:.2f}",
+                    f"{ev.post_drop_db:.2f}",
+                ]
+            )
+            self.events_handle.flush()
 
         if ev.category == "Meteor":
-            self.unreal_log.write_event(
-                timestamp_utc=ev.start_utc,
-                duration_blocks=ev.duration_blocks,
-                peak_power_db=ev.peak_power_db,
-                delta_db=ev.margin_db,
-                floor_db=ev.floor_db,
-            )
-            icon = self.console.tag("☄️", "[METEOR]")
             clip_note = f" clip={os.path.basename(clip_path)}" if clip_path else ""
-            self.console.log(
-                f"{icon} {ev.event_id} | dur={ev.duration_blocks} blk ({ev.duration_blocks * 64} ms) | "
-                f"net=+{ev.net_rise_db:.2f} dB (guard={ev.guard_max_rise_db:+.2f}, adj={ev.adj_max_rise_db:+.2f}) | "
-                f"19kHz pre/burst/post={ev.pilot_pre_db:.1f}/{ev.pilot_burst_db:.1f}/{ev.pilot_post_db:.1f} dB | "
-                f"core5k={ev.core5k_db:+.1f} drop={ev.post_drop_db:+.1f}"
-                f"{clip_note}"
-            )
+            if self.demo:
+                row_id = self.test_log.write_event(
+                    timestamp_utc=ev.start_utc,
+                    duration_blocks=ev.duration_blocks,
+                    peak_power_db=ev.peak_power_db,
+                    delta_db=ev.margin_db,
+                    floor_db=ev.floor_db,
+                )
+                self.console.log(
+                    f"[DEMO TEST] {ev.event_id} -> {row_id} (meteor_test.csv) | "
+                    f"dur={ev.duration_blocks} blk ({ev.duration_blocks * 64} ms) | "
+                    f"net=+{ev.net_rise_db:.2f} dB (guard={ev.guard_max_rise_db:+.2f}, adj={ev.adj_max_rise_db:+.2f}) | "
+                    f"19kHz pre/burst/post={ev.pilot_pre_db:.1f}/{ev.pilot_burst_db:.1f}/{ev.pilot_post_db:.1f} dB | "
+                    f"core5k={ev.core5k_db:+.1f} drop={ev.post_drop_db:+.1f}"
+                    f"{clip_note}"
+                )
+            else:
+                if self.unreal_log is not None:
+                    self.unreal_log.write_event(
+                        timestamp_utc=ev.start_utc,
+                        duration_blocks=ev.duration_blocks,
+                        peak_power_db=ev.peak_power_db,
+                        delta_db=ev.margin_db,
+                        floor_db=ev.floor_db,
+                    )
+                icon = self.console.tag("☄️", "[METEOR]")
+                self.console.log(
+                    f"{icon} {ev.event_id} | dur={ev.duration_blocks} blk ({ev.duration_blocks * 64} ms) | "
+                    f"net=+{ev.net_rise_db:.2f} dB (guard={ev.guard_max_rise_db:+.2f}, adj={ev.adj_max_rise_db:+.2f}) | "
+                    f"19kHz pre/burst/post={ev.pilot_pre_db:.1f}/{ev.pilot_burst_db:.1f}/{ev.pilot_post_db:.1f} dB | "
+                    f"core5k={ev.core5k_db:+.1f} drop={ev.post_drop_db:+.1f}"
+                    f"{clip_note}"
+                )
         elif ev.category == "StationOn":
             self.console.log(
                 f"[STATION_ON] {ev.event_id} suppressed (continuous station 19kHz pre={ev.pilot_pre_db:.1f}, "
@@ -1089,6 +1199,8 @@ class LiveFMSession:
             )
 
     def _write_diag(self, state: str, reason: str) -> None:
+        if self.diag_writer is None or self.diag_handle is None:
+            return
         blocks = max(1, self.detector.block_idx)
         avg_rail = self.detector.rail_sum / float(blocks)
         self.diag_writer.writerow(
@@ -1120,15 +1232,30 @@ class LiveFMSession:
     def run(self) -> int:
         prev_sigint = signal.getsignal(signal.SIGINT)
         signal.signal(signal.SIGINT, lambda *_: setattr(self, "_stop", True))
+        exit_code = 0
 
         try:
-            self.unreal_log.write_comment(
-                f"SESSION START | FM={self.target_mhz:.3f} MHz | tune={self.tune_mhz:.3f} MHz | "
-                f"bw=+-{self.bw_khz:.0f} kHz | gain={self.gain_db:.1f} dB | "
-                f"thresh={self.detector.threshold_db:.2f} dB | utc={self.session_utc}"
-            )
+            if self.test_once:
+                ts = utc_stamp()
+                row_id = self.test_log.write_event(
+                    timestamp_utc=ts,
+                    duration_blocks=5,
+                    peak_power_db=-52.5,
+                    delta_db=1.5,
+                    floor_db=-55.0,
+                )
+                self.console.log(f"[TEST] Wrote synthetic marker {row_id} -> meteor_test.csv")
+                return 0
+
+            if self.unreal_log is not None:
+                self.unreal_log.write_comment(
+                    f"SESSION START | FM={self.target_mhz:.3f} MHz | tune={self.tune_mhz:.3f} MHz | "
+                    f"bw=+-{self.bw_khz:.0f} kHz | gain={self.gain_db:.1f} dB | "
+                    f"thresh={self.detector.threshold_db:.2f} dB | utc={self.session_utc}"
+                )
+            mode_label = "SYNTHETIC DEMO (writes meteor_test.csv only)" if self.demo else "Empty-FM Meteor Detector"
             self.console.log(
-                f"=== Empty-FM Meteor Detector | target={self.target_mhz:.3f} MHz | "
+                f"=== {mode_label} | target={self.target_mhz:.3f} MHz | "
                 f"tune={self.tune_mhz:.3f} MHz | bw=+-{self.bw_khz:.0f} kHz | "
                 f"gain={self.gain_db:.1f} dB | thresh={self.detector.threshold_db:.2f} dB ==="
             )
@@ -1141,15 +1268,22 @@ class LiveFMSession:
                     if self._handle_key(read_key()) or self._stop:
                         break
                     self._step_block(raw)
-                self._write_diag("DemoComplete", "Synthetic FM burst verified")
+                self._write_diag("DemoComplete", "Synthetic FM burst written to meteor_test.csv")
                 return 0
 
+            max_restarts = 5
             stalls = 0
             reason = "NormalExit"
             while not self._stop:
-                proc = self._spawn_rtl()
+                try:
+                    proc = self._spawn_rtl()
+                except FileNotFoundError as exc:
+                    self.console.log(f"[ERR] {exc}")
+                    reason = "MissingRtlSdr"
+                    exit_code = 1
+                    break
                 self._proc = proc
-                q_blocks: queue.Queue[Optional[bytes]] = queue.Queue(maxsize=128)
+                q_blocks: queue.Queue[Optional[tuple[bytes, str, int]]] = queue.Queue(maxsize=128)
                 t = threading.Thread(
                     target=self._reader_thread,
                     args=(proc.stdout, q_blocks),
@@ -1163,19 +1297,36 @@ class LiveFMSession:
                         reason = "UserQuit"
                         break
                     try:
-                        raw = q_blocks.get(timeout=5.0)
+                        item = q_blocks.get(timeout=5.0)
                     except queue.Empty:
                         stalls += 1
-                        self.console.log(f"[WARN] RTL-SDR stream stalled (#{stalls}); restarting...")
+                        discarded = self.detector.handle_discontinuity(self.clip_recorder)
+                        self._was_calibrated = False
+                        note = " (discarded pending event)" if discarded else ""
+                        self.console.log(
+                            f"[WARN] RTL-SDR stream stalled (#{stalls}); recalibrating{note}..."
+                        )
+                        if self.unreal_log is not None:
+                            self.unreal_log.write_comment(
+                                f"STREAM STALL | restart={stalls} | discarded_event={discarded} | utc={utc_stamp()}"
+                            )
                         stalled = True
                         break
-                    if raw is None:
+                    if item is None:
                         break
-                    self._step_block(raw)
-                    if self.test_once and self.detector.block_idx >= CALIBRATION_BLOCKS + 20:
-                        self._stop = True
-                        reason = "TestOnceComplete"
-                        break
+                    raw, capture_utc, dropped = item
+                    if dropped > 0:
+                        discarded = self.detector.handle_discontinuity(self.clip_recorder)
+                        self._was_calibrated = False
+                        note = " (discarded pending event)" if discarded else ""
+                        self.console.log(
+                            f"[WARN] Dropped {dropped} block(s) due to processing backlog; recalibrating{note}"
+                        )
+                        if self.unreal_log is not None:
+                            self.unreal_log.write_comment(
+                                f"DROPPED BLOCKS | count={dropped} | discarded_event={discarded} | utc={capture_utc}"
+                            )
+                    self._step_block(raw, timestamp_utc=capture_utc)
 
                 if proc.poll() is None:
                     proc.terminate()
@@ -1185,36 +1336,57 @@ class LiveFMSession:
                         proc.kill()
                 t.join(timeout=2.0)
 
+                if proc.stderr is not None:
+                    err_txt = proc.stderr.read().decode("utf-8", errors="replace").strip() if not stalled else ""
+                    if not self._stop and not stalled and err_txt:
+                        self.console.log(f"[RTL] {err_txt.splitlines()[-1]}")
+                    proc.stderr.close()
+                if proc.stdout is not None:
+                    proc.stdout.close()
                 if self._stop:
                     break
                 if not stalled:
-                    reason = f"RtlExit({proc.returncode})"
-                    if proc.stderr is not None:
-                        err_txt = proc.stderr.read().decode("utf-8", errors="replace").strip()
-                        if err_txt:
-                            self.console.log(f"[RTL] {err_txt.splitlines()[-1]}")
-                    time.sleep(1.5)
                     stalls += 1
-                    if stalls >= 5:
-                        self.console.log("[ERR] Too many rtl_sdr restarts; exiting.")
-                        break
+                    discarded = self.detector.handle_discontinuity(self.clip_recorder)
+                    self._was_calibrated = False
+                    note = " (discarded pending event)" if discarded else ""
+                    reason = f"RtlExit({proc.returncode})"
+                    self.console.log(
+                        f"[WARN] RTL-SDR exited ({proc.returncode}); recalibrating{note}..."
+                    )
+                    if self.unreal_log is not None:
+                        self.unreal_log.write_comment(
+                            f"RECEIVER EXIT | code={proc.returncode} | restart={stalls} | "
+                            f"discarded_event={discarded} | utc={utc_stamp()}"
+                        )
+                    if stalls < max_restarts:
+                        time.sleep(1.5)
+                if stalls >= max_restarts:
+                    self.console.log("[ERR] Too many rtl_sdr restarts; exiting.")
+                    reason = "TooManyRestarts"
+                    exit_code = 1
+                    break
 
             self._write_diag("SessionEnd", reason)
-            return 0
+            return exit_code
         finally:
-            self.unreal_log.write_comment(
-                f"SESSION END | blocks={self.detector.block_idx} | candidates={self.detector.candidates} | utc={utc_stamp()}"
-            )
-            self.unreal_log.close()
+            if self.unreal_log is not None:
+                self.unreal_log.write_comment(
+                    f"SESSION END | blocks={self.detector.block_idx} | candidates={self.detector.candidates} | utc={utc_stamp()}"
+                )
+                self.unreal_log.close()
             self.test_log.close()
-            self.events_handle.close()
-            self.diag_handle.close()
+            if self.events_handle is not None:
+                self.events_handle.close()
+            if self.diag_handle is not None:
+                self.diag_handle.close()
             self.console.close()
             signal.signal(signal.SIGINT, prev_sigint)
 
-    def _step_block(self, raw: bytes) -> None:
+    def _step_block(self, raw: bytes, timestamp_utc: Optional[str] = None) -> None:
         metrics, ev, clip_path = self.detector.process_block(
             raw,
+            timestamp_utc=timestamp_utc,
             clip_recorder=self.clip_recorder,
             event_counter_fn=self._next_event_id,
         )
@@ -1224,22 +1396,29 @@ class LiveFMSession:
 
         if metrics.calibrated and not self._was_calibrated:
             self._was_calibrated = True
-            self.unreal_log.write_comment(
-                f"CALIBRATION COMPLETE | floor={metrics.floor_db:.2f} dB | utc={metrics.timestamp_utc}"
-            )
+            if self.unreal_log is not None:
+                self.unreal_log.write_comment(
+                    f"CALIBRATION COMPLETE | floor={metrics.floor_db:.2f} dB | utc={metrics.timestamp_utc}"
+                )
             self.console.log(
                 f"[CAL] Complete after {CALIBRATION_BLOCKS} blk | "
                 f"floor={metrics.floor_db:.2f} dB | thresh=+{self.detector.threshold_db:.2f} dB"
             )
         if metrics.recalibrating:
             self._was_calibrated = False
-            self.unreal_log.write_comment(
-                f"RECALIBRATING | runaway event exceeded {MAX_TRACKING_BLOCKS} blk | utc={metrics.timestamp_utc}"
-            )
+            if self.unreal_log is not None:
+                self.unreal_log.write_comment(
+                    f"RECALIBRATING | runaway event exceeded {MAX_TRACKING_BLOCKS} blk | utc={metrics.timestamp_utc}"
+                )
             self.console.log("[CAL] Recalibrating after long tracking event...")
 
         if ev is not None:
             self._record_event(ev, clip_path)
+
+        if self.detector.last_applied_threshold_db is not None:
+            applied = self.detector.last_applied_threshold_db
+            self.detector.last_applied_threshold_db = None
+            self.console.log(f"[KEY] Applied queued threshold: {applied:.2f} dB")
 
         if metrics.calibrated and (metrics.block_idx % REPORT_BLOCKS == 0):
             self.console.log(
