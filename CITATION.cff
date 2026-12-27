@@ -5,12 +5,12 @@ type: software
 version: "1.0.0"
 date-released: "2026-12-26"
 license: MIT
-repository-code: "https://github.com/Shreevallabh/MeteorDetection"
+repository-code: "https://github.com/Shreevallabh/radio-meteor-observatory"
 authors:
   - family-names: Kulkarni
     given-names: Shreevallabh Sunil
     orcid: "https://orcid.org/0009-0004-6252-5862"
-abstract: "Single-station RTL-SDR radio burst detector and interactive Unreal Engine desktop/OpenXR visualization for exploring meteor-scatter candidates."
+abstract: "Single-station RTL-SDR radio burst detector and interactive Unreal Engine desktop and virtual reality (OpenXR) visualization for exploring meteor-scatter candidates."
 keywords:
   - radio astronomy
   - meteor scatter

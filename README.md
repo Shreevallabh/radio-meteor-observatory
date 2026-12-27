@@ -1,6 +1,6 @@
 # Radio Meteor Observatory
 
-A desktop and OpenXR exhibit built in Unreal Engine 5.8 paired with Python RTL-SDR signal detectors. When the detector logs a brief narrowband radio burst on an empty commercial FM broadcast channel, Unreal renders an illustrative meteor trail and displays the signal measurements behind it.
+Radio Meteor Observatory lets you listen for potential meteors using an affordable USB radio receiver (RTL-SDR) and watch them streak live across a night sky on desktop or in virtual reality (OpenXR VR). Built in Unreal Engine 5.8 and paired with Python signal detectors, the app draws an illustrative meteor trail whenever the receiver detects a brief narrowband radio burst on an empty FM broadcast channel, alongside the live signal measurements behind each event.
 
 ![A recorded Geminids 2026 candidate above the observatory horizon](Documentation/Observatory.png)
 
@@ -82,6 +82,12 @@ py -B -m unittest discover -s Detector -v
 - [Archived August 2026 logs](Content/Data/meteor_data_backup/) preserve early mock tests and `90.1 MHz` broadband observations.
 - [Historical detectors](Detector/legacy/) preserve versions 2 through 6 for reproducibility.
 - [Citation metadata](CITATION.cff) lists software and dataset citation details.
+
+## Citation and community adoption
+
+If you use Radio Meteor Observatory in research, education, public exhibitions, planetariums, museums, or citizen-science initiatives, please consider citing this software (see [CITATION.cff](CITATION.cff)) and the accompanying Geminids 2026 observational dataset ([`10.5281/zenodo.25618005`](https://doi.org/10.5281/zenodo.25618005)).
+
+I would also love to hear about your installation, classroom demo, or research application—feedback, collaborations, and stories about how the project is being used are always welcome. Citation and acknowledgment are completely voluntary and remain fully consistent with the MIT License.
 
 ## License
 
