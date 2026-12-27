@@ -1,5 +1,7 @@
 # Radio Meteor Observatory
 
+**Software (v1.0.0):** [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25675280.svg)](https://doi.org/10.5281/zenodo.25675280) &nbsp; **Dataset (v1.0.0):** [![Dataset DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25618005.svg)](https://doi.org/10.5281/zenodo.25618005)
+
 Radio Meteor Observatory lets you listen for potential meteors using an affordable USB radio receiver (RTL-SDR) and watch them streak live across a night sky on desktop or in virtual reality (OpenXR VR). Built in Unreal Engine 5.8 and paired with Python signal detectors, the app draws an illustrative meteor trail whenever the receiver detects a brief narrowband radio burst on an empty FM broadcast channel, alongside the live signal measurements behind each event.
 
 ![A recorded Geminids 2026 candidate above the observatory horizon](Documentation/Observatory.png)
@@ -85,7 +87,10 @@ py -B -m unittest discover -s Detector -v
 
 ## Citation and community adoption
 
-If you use Radio Meteor Observatory in research, education, public exhibitions, planetariums, museums, or citizen-science initiatives, please consider citing this software (see [CITATION.cff](CITATION.cff)) and the accompanying Geminids 2026 observational dataset ([`10.5281/zenodo.25618005`](https://doi.org/10.5281/zenodo.25618005)).
+If you use Radio Meteor Observatory in research, education, public exhibitions, planetariums, museums, or citizen-science initiatives, please consider citing the software and accompanying dataset independently (see also [CITATION.cff](CITATION.cff)):
+
+- **Software (v1.0.0):** Kulkarni, Shreevallabh Sunil (2026). *Radio Meteor Observatory* (v1.0.0). Zenodo. [`10.5281/zenodo.25675280`](https://doi.org/10.5281/zenodo.25675280) (all versions: [`10.5281/zenodo.25675279`](https://doi.org/10.5281/zenodo.25675279))
+- **Dataset (v1.0.0):** Kulkarni, Shreevallabh Sunil (2026). *Radio Observations of Meteor-Scatter Candidates and Radio Frequency Interference During the 2026 Geminids Meteor Shower Using a Low-Cost Indoor RTL-SDR Receiver* (1.0.0). Zenodo. [`10.5281/zenodo.25618005`](https://doi.org/10.5281/zenodo.25618005)
 
 I would also love to hear about your installation, classroom demo, or research application—feedback, collaborations, and stories about how the project is being used are always welcome. Citation and acknowledgment are completely voluntary and remain fully consistent with the MIT License.
 

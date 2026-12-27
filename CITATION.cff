@@ -3,6 +3,7 @@ message: "Please cite both the software release and the accompanying observation
 title: "Radio Meteor Observatory"
 type: software
 version: "1.0.0"
+doi: "10.5281/zenodo.25675280"
 date-released: "2026-12-26"
 license: MIT
 repository-code: "https://github.com/Shreevallabh/radio-meteor-observatory"
