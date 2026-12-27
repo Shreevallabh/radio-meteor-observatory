@@ -55,6 +55,7 @@ FFT_DIAG_HEADER = [
     "PilotTooShort", "PilotLong", "RailPercent", "State", "Reason",
 ]
 
+# Example US East Coast (Rochester, NY) Low-VHF ATSC pilot illuminators.
 ATSC_CHANNELS = {
     2: {"pilot_hz": 54_309_441, "tune_hz": 54_210_000, "label": "Ch 2 (54.31 MHz)"},
     3: {"pilot_hz": 60_309_441, "tune_hz": 60_210_000, "label": "Ch 3 (60.31 MHz · WJLP NJ ~420 km SE)"},
@@ -408,8 +409,44 @@ class FFTMeteorDetector:
         return ref_db, p_snr, c_snr, events, recalibrated
 
 
+def _parse_event_row_id(row_id: str, *, test: bool):
+    """Validate legacy and 64 ms underscore event IDs; return numeric suffix when countable."""
+    def _digits_or_underscores(text: str) -> bool:
+        return bool(text) and any(ch.isdigit() for ch in text) and all(
+            ch.isdigit() or ch == "_" for ch in text
+        )
+
+    if test:
+        if row_id.startswith("Test_"):
+            suffix = row_id[5:]
+            if suffix.isdecimal():
+                return int(suffix)
+            return 0 if _digits_or_underscores(suffix) else None
+        if row_id.startswith("Test"):
+            suffix = row_id[4:]
+            return int(suffix) if suffix.isdecimal() else None
+        return None
+
+    if row_id.startswith("Meteor_"):
+        suffix = row_id[7:]
+        if suffix.isdecimal():
+            return int(suffix)
+        return 0 if _digits_or_underscores(suffix) else None
+    if row_id.startswith("FM_"):
+        suffix = row_id[3:]
+        return 0 if _digits_or_underscores(suffix) else None
+    if row_id.startswith("Meteor"):
+        suffix = row_id[6:]
+        return int(suffix) if suffix.isdecimal() else None
+    return None
+
+
 class UnrealEventLog:
-    """Keep Unreal 6-column meteor_data.csv / meteor_test.csv cleanly formatted."""
+    """Keep Unreal 6-column meteor_data.csv / meteor_test.csv cleanly formatted.
+
+    Writes underscore IDs (Meteor_N / Test_N) so Unreal applies 64.00 ms block timing
+    rather than legacy 68.27 ms timing, while still accepting mixed legacy rows.
+    """
 
     def __init__(self, directory, *, test):
         directory.mkdir(parents=True, exist_ok=True)
@@ -427,10 +464,10 @@ class UnrealEventLog:
             for row in rows:
                 if not row or row[0].startswith("#"):
                     continue
-                number = row[0].removeprefix(self.prefix)
-                if len(row) != len(UNREAL_HEADER) or number == row[0] or not number.isdecimal():
+                parsed = _parse_event_row_id(row[0], test=test)
+                if len(row) != len(UNREAL_HEADER) or parsed is None:
                     raise ValueError(f"Invalid event on line {rows.line_num} of {self.path}")
-                self.last_id = max(self.last_id, int(number))
+                self.last_id = max(self.last_id, parsed)
 
         with self.path.open("rb") as source:
             source.seek(-1, os.SEEK_END)
@@ -444,7 +481,7 @@ class UnrealEventLog:
             csv.writer(output).writerow(row)
 
     def write(self, timestamp, duration_blocks, peak_power_db, margin_db, floor_db):
-        name = f"{self.prefix}{self.last_id + 1}"
+        name = f"{self.prefix}_{self.last_id + 1}"
         self.append([
             name, timestamp, duration_blocks,
             f"{peak_power_db:.2f}", f"{margin_db:.2f}", f"{floor_db:.2f}",
@@ -864,10 +901,14 @@ def main():
         args.channel = 5
 
     if args.data_dir is None:
-        project = Path(__file__).resolve().parents[1]
-        if not (project / "MeteorDetection.uproject").is_file():
-            parser.error("Use --data-dir to specify the output directory.")
-        args.data_dir = project / "Content" / "Data"
+        env_dir = os.environ.get("METEOR_DATA_DIR")
+        if env_dir:
+            args.data_dir = Path(env_dir)
+        else:
+            project = Path(__file__).resolve().parents[1]
+            if not (project / "MeteorDetection.uproject").is_file():
+                parser.error("Use --data-dir to specify the output directory.")
+            args.data_dir = project / "Content" / "Data"
 
     console = Console(not args.no_emoji)
     try:

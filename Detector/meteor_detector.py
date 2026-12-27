@@ -125,6 +125,38 @@ class Detector:
         return Event(self.timestamp, duration, self.peak_db, self.peak_db - threshold, self.floor_db)
 
 
+def _parse_event_row_id(row_id: str, *, test: bool) -> int | None:
+    """Validate legacy and FM/FFT event IDs; return numeric suffix when countable."""
+    def _digits_or_underscores(text: str) -> bool:
+        return bool(text) and any(ch.isdigit() for ch in text) and all(
+            ch.isdigit() or ch == "_" for ch in text
+        )
+
+    if test:
+        if row_id.startswith("Test_"):
+            suffix = row_id[5:]
+            if suffix.isdecimal():
+                return int(suffix)
+            return 0 if _digits_or_underscores(suffix) else None
+        if row_id.startswith("Test"):
+            suffix = row_id[4:]
+            return int(suffix) if suffix.isdecimal() else None
+        return None
+
+    if row_id.startswith("Meteor_"):
+        suffix = row_id[7:]
+        if suffix.isdecimal():
+            return int(suffix)
+        return 0 if _digits_or_underscores(suffix) else None
+    if row_id.startswith("FM_"):
+        suffix = row_id[3:]
+        return 0 if _digits_or_underscores(suffix) else None
+    if row_id.startswith("Meteor"):
+        suffix = row_id[6:]
+        return int(suffix) if suffix.isdecimal() else None
+    return None
+
+
 class EventLog:
     """Keep synthetic markers physically separate from receiver observations."""
 
@@ -137,7 +169,7 @@ class EventLog:
             self.append(HEADER)
             return
 
-        # Reuse the highest ID even if earlier rows were removed.
+        # Reuse the highest numeric ID across legacy and underscore-format rows.
         with self.path.open(encoding="utf-8-sig", newline="") as source:
             rows = csv.reader(source)
             if next(rows, None) != HEADER:
@@ -145,10 +177,10 @@ class EventLog:
             for row in rows:
                 if not row or row[0].startswith("#"):
                     continue
-                number = row[0].removeprefix(self.prefix)
-                if len(row) != len(HEADER) or number == row[0] or not number.isdecimal():
+                parsed = _parse_event_row_id(row[0], test=test)
+                if len(row) != len(HEADER) or parsed is None:
                     raise ValueError(f"Invalid event on line {rows.line_num} of {self.path}")
-                self.last_id = max(self.last_id, int(number))
+                self.last_id = max(self.last_id, parsed)
 
         # Some editors remove the final newline when saving a CSV.
         with self.path.open("rb") as source:
@@ -549,10 +581,14 @@ def main():
         parser.error("--gain-db must be finite")
 
     if args.data_dir is None:
-        project = Path(__file__).resolve().parents[1]
-        if not (project / "MeteorDetection.uproject").is_file():
-            parser.error("Use --data-dir to specify the project's Content/Data directory.")
-        args.data_dir = project / "Content" / "Data"
+        env_dir = os.environ.get("METEOR_DATA_DIR")
+        if env_dir:
+            args.data_dir = Path(env_dir)
+        else:
+            project = Path(__file__).resolve().parents[1]
+            if not (project / "MeteorDetection.uproject").is_file():
+                parser.error("Use --data-dir to specify the project's Content/Data directory.")
+            args.data_dir = project / "Content" / "Data"
 
     console = Console(not args.no_emoji)
     try:

@@ -35,7 +35,7 @@ DEFAULT_SCAN_ROOT = Path(
     os.environ.get("METEOR_DATA_DIR")
     or (Path(__file__).resolve().parent.parent / "Content" / "Data")
 )
-# Prioritized East/SE high-power illuminators for Rochester N-S dipole geometry.
+# Example weights prioritizing East/SE illuminators for a Rochester, NY N-S dipole.
 PRIORITY_WEIGHT = {5: 3.0, 6: 2.5, 3: 2.0, 4: 0.5, 2: 0.5}
 
 
@@ -137,9 +137,14 @@ def score_channel(entry):
 
 
 def run_scan(args):
+    recorder = Path(args.rtl_sdr_exe)
     if not args.preview:
-        if not RECORDER.is_file():
-            raise FileNotFoundError(f"rtl_sdr.exe not found at {RECORDER}")
+        if not recorder.is_file() and shutil.which(str(recorder)) is None:
+            raise FileNotFoundError(
+                f"rtl_sdr executable not found: {recorder}. "
+                "Add rtl_sdr to PATH, set RTL_SDR_EXE, or pass --rtl-sdr-exe."
+            )
+        args.out_root.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(args.out_root).free < 250_000_000:
             raise OSError("Free at least 250 MB on the output drive before scanning.")
 

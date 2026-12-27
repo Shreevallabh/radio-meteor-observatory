@@ -32,7 +32,7 @@ void AMeteorSpawner::UpdatePanel(const FMeteorEvent* Event, bool bTest)
 {
     const bool bReplay = ReplayIndex != INDEX_NONE;
     const FString Status = bReplay ? TEXT("GEMINIDS 2026   /   107.5 MHz ARCHIVE")
-        : bTest ? TEXT("TEST   /   SYNTHETIC MARKER") : TEXT("LIVE MONITOR   /   107.5 MHz FM");
+        : bTest ? TEXT("TEST   /   SYNTHETIC MARKER") : TEXT("LIVE MONITOR");
     const FString Count = bReplay
         ? FString::Printf(TEXT("%d of %d   ·   3.5 s cadence"), ReplayIndex, Archive.Num())
         : FString::Printf(TEXT("New candidates   %d"), LiveCount);

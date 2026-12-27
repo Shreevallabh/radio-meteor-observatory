@@ -41,6 +41,8 @@ if defined METEOR_DATA_DIR (
     set "DATADIR=%DET_DIR%..\Content\Data\DTV_Ch%CH%_%STAMP%"
 )
 
+rem Note: DTV sessions write to a timestamped DTV_Ch* subfolder.
+rem Launch Unreal with -MeteorDataDir="<that folder>" to view DTV triggers live.
 echo Output folder: "%DATADIR%"
 echo Starting %RTL_SDR_EXE% at %TUNE% Hz (Ch %CH%), 1024000 S/s, gain %GAIN% dB, threshold +%THRESH% dB...
 echo.

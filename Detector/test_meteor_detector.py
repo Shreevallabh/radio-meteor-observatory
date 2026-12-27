@@ -2,6 +2,7 @@
 
 import csv
 import io
+import os
 from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -281,6 +282,35 @@ class IntegrationTests(unittest.TestCase):
         result = self.run_cli("--test-once")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.test.read_bytes(), b"invalid header")
+
+    def test_mixed_fm_and_legacy_csv_compatibility(self):
+        self.live.write_text(
+            ",".join(meteor.HEADER) + "\n"
+            "Meteor_20261225_230507_1,2026-12-25 23:05:07.100,4,-55.00,0.50,-56.50\n"
+            "FM_20261225_230600_0001,2026-12-25 23:06:00.200,3,-54.00,0.40,-55.40\n"
+            "Meteor9,2026-12-25 23:07:00.000,5,-53.00,0.80,-54.80\n",
+            encoding="utf-8",
+        )
+        live_log = meteor.EventLog(self.directory, test=False)
+        written = live_log.write(meteor.Event("2026-12-25T23:08:00.000Z", 3, -52.0, 0.7, -53.7))
+        self.assertEqual(written, "Meteor10")
+
+        self.test.write_text(
+            ",".join(meteor.HEADER) + "\n"
+            "Test_20261225_230507_1,2026-12-25 23:05:07.100,5,-52.50,1.50,-55.00\n",
+            encoding="utf-8",
+        )
+        test_log = meteor.EventLog(self.directory, test=True)
+        self.assertEqual(test_log.write(meteor.Event("2026-12-25T23:09:00.000Z", 5, -52.5, 1.5, -55.0)), "Test1")
+
+    def test_meteor_data_dir_env_override(self):
+        env = dict(os.environ, METEOR_DATA_DIR=str(self.directory))
+        result = subprocess.run(
+            [sys.executable, "-B", str(Path(meteor.__file__)), "--test-once", "--no-emoji"],
+            capture_output=True, text=True, env=env, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.test.exists())
 
 
 if __name__ == "__main__":

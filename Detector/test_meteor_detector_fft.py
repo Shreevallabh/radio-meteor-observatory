@@ -144,7 +144,7 @@ class FFTDetectorTests(unittest.TestCase):
                 rows = [r for r in csv.reader(f) if r and not r[0].startswith("#")]
             self.assertEqual(rows[0], fft_det.UNREAL_HEADER)
             self.assertEqual(len(rows), 2)
-            self.assertEqual(rows[1][0], "Meteor1")
+            self.assertEqual(rows[1][0], "Meteor_1")
             self.assertGreaterEqual(int(rows[1][2]), 4)
 
             # Verify scientific FFT CSV & Doppler span
@@ -158,7 +158,7 @@ class FFTDetectorTests(unittest.TestCase):
             self.assertGreater(float(pilot_cands[0]["PeakSNR_dB"]), 14.0)
 
             # Verify 4 kS/s clip byte size: (Duration + CLIP_PAD + min(QUIET_BLOCKS, CLIP_PAD)) * 256 complex64
-            clip_path = data_dir / "IQ_4k" / "Meteor1.cf32"
+            clip_path = data_dir / "IQ_4k" / "Meteor_1.cf32"
             self.assertTrue(clip_path.is_file())
             post_blks = min(fft_det.QUIET_BLOCKS, fft_det.CLIP_PAD)
             expected_len = (int(rows[1][2]) + fft_det.CLIP_PAD + post_blks) * fft_det.BLOCK_SIZE_BB * 8
@@ -239,12 +239,26 @@ class FFTDetectorTests(unittest.TestCase):
 
 
 class ScannerPreviewTests(unittest.TestCase):
+    def test_mixed_csv_ids_emit_64ms_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            (data_dir / "meteor_data.csv").write_text(
+                ",".join(fft_det.UNREAL_HEADER) + "\n"
+                "Meteor_20261225_230507_1,2026-12-25 23:05:07.100,4,-55.00,0.50,-56.50\n"
+                "Meteor_4,2026-12-25 23:06:00.000,3,-54.00,0.40,-55.40\n",
+                encoding="utf-8",
+            )
+            log = fft_det.UnrealEventLog(data_dir, test=False)
+            self.assertEqual(log.write("2026-12-25T23:07:00.000Z", 5, -52.0, 1.0, -54.0), "Meteor_5")
+
     def test_scanner_preview_mode(self):
         scanner = Path(__file__).resolve().parent / "scan_dtv_pilots.py"
-        res = subprocess.run(
-            [sys.executable, "-B", str(scanner), "--preview"],
-            capture_output=True, text=True, timeout=15,
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            new_out = Path(tmp) / "new_scan_dir"
+            res = subprocess.run(
+                [sys.executable, "-B", str(scanner), "--preview", "--out-root", str(new_out)],
+                capture_output=True, text=True, timeout=15,
+            )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("Preview mode only", res.stdout)
         self.assertIn("rtl_sdr", res.stdout.lower())
